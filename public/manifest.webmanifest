@@ -1,0 +1,11 @@
+{
+  "name": "Jardim Terapêutico",
+  "short_name": "Jardim",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e8f0e8",
+  "theme_color": "#7a9e7e",
+  "icons": []
+}

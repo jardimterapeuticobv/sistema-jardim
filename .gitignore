@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.env*
+.clasp.json
+.clasprc.json
+# nunca versionar dados reais
+dados/
+backups/
+*.jpg
+*.jpeg
+*.png
+!public/icones/*.png

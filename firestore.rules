@@ -1,0 +1,126 @@
+rules_version = '2';
+
+// Regras de segurança do Firestore.
+// Quem decide o acesso é este arquivo, não a tela.
+// Perfil do usuário: documento usuarios/{uid} com { perfil: 'ADMIN' | 'SECRETARIA', ativo: bool }.
+// Nada é apagado de verdade: delete é sempre proibido nos cadastros.
+
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ---------- Perfis ----------
+    function caminho(colecao, id) { return /databases/$(db)/documents/$(colecao)/$(id); }
+    function logado() { return request.auth != null; }
+    function usuario() { return get(caminho('usuarios', request.auth.uid)).data; }
+    function ativo() {
+      return logado()
+        && exists(caminho('usuarios', request.auth.uid))
+        && usuario().ativo == true;
+    }
+    function admin() { return ativo() && usuario().perfil == 'ADMIN'; }
+    function equipe() { return ativo() && usuario().perfil in ['ADMIN', 'SECRETARIA']; }
+
+    // Status que ocupam terapeuta, paciente e espaço.
+    function ocupa(status) { return status in ['AGENDADO', 'PRESENTE']; }
+
+    // ---------- Usuários e configurações ----------
+    match /usuarios/{uid} {
+      allow read: if (logado() && request.auth.uid == uid) || admin();
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+
+    match /config/{doc} {
+      allow read: if equipe();
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+
+    // ---------- Cadastros-base: só ADMIN escreve, SECRETARIA lê ----------
+    match /especialidades/{id} {
+      allow read: if equipe();
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+    match /servicos/{id} {
+      allow read: if equipe();
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+    match /espacos/{id} {
+      allow read: if equipe();
+      allow create, update: if admin();
+      allow delete: if false;
+    }
+
+    // Funcionários: o documento principal só tem o que a SECRETARIA pode ver
+    // (nome, vínculo, serviços, disponibilidade, bloqueios).
+    // CPF, RG, endereço e documentos ficam em funcionarios/{id}/privado/*, só ADMIN.
+    match /funcionarios/{id} {
+      allow read: if equipe();
+      allow create, update: if admin();
+      allow delete: if false;
+
+      match /privado/{doc} {
+        allow read, create, update: if admin();
+        allow delete: if false;
+      }
+    }
+
+    // ---------- Pacientes: equipe cria e edita, ninguém exclui ----------
+    match /pacientes/{id} {
+      allow read, create, update: if equipe();
+      allow delete: if false;
+    }
+
+    // ---------- Atendimentos ----------
+    match /atendimentos/{id} {
+      allow read: if equipe();
+      allow create: if equipe()
+        && request.resource.data.status == 'AGENDADO'
+        && request.resource.data.criadoPor == request.auth.uid;
+      allow update: if equipe()
+        && request.resource.data.atualizadoPor == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // ---------- Travas de horário (garantia contra conflito e concorrência) ----------
+    // Uma trava por recurso e por casa de 15 min. Id: {tipo}_{recursoId}_{casa}.
+    //  - terapeuta_ e paciente_: exclusivas. Criar uma que já existe é "update", que é proibido.
+    //    Assim, duas reservas simultâneas no mesmo horário: uma passa, a outra é recusada.
+    //  - espaco_: contador com a lista de atendimentos, limitado à capacidade do espaço.
+    match /travas/{travaId} {
+      allow read: if equipe();
+
+      // Exclusivas
+      allow create: if equipe()
+        && (travaId.matches('terapeuta_.*') || travaId.matches('paciente_.*'))
+        && ocupa(getAfter(caminho('atendimentos', request.resource.data.atendimentoId)).data.status);
+      allow delete: if equipe()
+        && (travaId.matches('terapeuta_.*') || travaId.matches('paciente_.*'))
+        && !ocupa(getAfter(caminho('atendimentos', resource.data.atendimentoId)).data.status);
+
+      // Espaço: criar com 1 atendimento; incluir ou retirar 1 por vez, sem passar da capacidade.
+      allow create: if equipe()
+        && travaId.matches('espaco_' + request.resource.data.espacoId + '_.*')
+        && request.resource.data.atendimentos.size() == 1
+        && get(caminho('espacos', request.resource.data.espacoId)).data.capacidade >= 1;
+      allow update: if equipe()
+        && travaId.matches('espaco_.*')
+        && request.resource.data.espacoId == resource.data.espacoId
+        && (
+          (request.resource.data.atendimentos.size() == resource.data.atendimentos.size() + 1
+            && request.resource.data.atendimentos.size()
+               <= get(caminho('espacos', resource.data.espacoId)).data.capacidade)
+          || request.resource.data.atendimentos.size() == resource.data.atendimentos.size() - 1
+        );
+    }
+
+    // ---------- Auditoria: só cresce ----------
+    match /auditoria/{id} {
+      allow read: if admin();
+      allow create: if equipe() && request.resource.data.autor == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

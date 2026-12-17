@@ -1,0 +1,20 @@
+/* Tokens provisórios (verde-sálvia). Serão ajustados ao logo na Fase 1. */
+:root {
+  --salvia-700: #4f6f53;
+  --salvia-500: #7a9e7e;
+  --salvia-100: #e8f0e8;
+  --texto: #2f3a30;
+  --discreto: #6b7a6c;
+  --erro: #a33a3a;
+  --raio: 14px;
+  --fonte: 'Nunito', system-ui, sans-serif;
+}
+body { margin: 0; font-family: var(--fonte); color: var(--texto); background: var(--salvia-100); }
+main { max-width: 640px; margin: 0 auto; padding: 24px 16px; }
+h1 { color: var(--salvia-700); }
+.botao { background: var(--salvia-500); color: #fff; border: 0; border-radius: var(--raio); padding: 12px 20px; font: inherit; cursor: pointer; }
+.botao.secundario { background: transparent; color: var(--salvia-700); border: 1px solid var(--salvia-500); }
+.discreto { color: var(--discreto); }
+.erro { color: var(--erro); }
+.lista { list-style: none; padding: 0; }
+.lista li { background: #fff; border-radius: var(--raio); padding: 12px 16px; margin-bottom: 8px; }

@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "sistema-jardim-dev",
+    "dev": "sistema-jardim-dev",
+    "prod": "sistema-jardim"
+  }
+}

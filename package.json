@@ -1,0 +1,25 @@
+{
+  "name": "sistema-jardim",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Sistema de gestão – Clínica Jardim Terapêutico",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:prod": "node scripts/build.mjs prod",
+    "dev": "node scripts/build.mjs dev --servir",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:unit && npm run test:rules",
+    "test:unit": "vitest run tests/unit",
+    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-jardim \"vitest run tests/rules\""
+  },
+  "dependencies": {
+    "firebase": "^13.5.1"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
