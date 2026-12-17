@@ -14,13 +14,23 @@
 const P = PropertiesService.getScriptProperties();
 const FUSO = 'America/Manaus';
 
+/**
+ * Rodar uma vez, à mão, no editor do projeto DEV (Executar > configurarDev).
+ * A chave da API web do Firebase é pública (vai no front-end); não é segredo.
+ */
+function configurarDev() {
+  P.setProperties({ FIREBASE_API_KEY: 'AIzaSyBdE_jhpfUZWegm5kpudwVu3HlFKI6o5pE', FIREBASE_PROJECT_ID: 'sistema-jardim-dev' });
+  instalarGatilhos();
+  return 'ok';
+}
+
 // ---------------- Entrada HTTP ----------------
 
 function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
     const usuario = autenticar_(req.idToken);
-    const acoes = { ping: ping_, upload: upload_, evento: evento_, cota: cota_ };
+    const acoes = { ping: ping_, upload: upload_, evento: evento_, cota: cota_, backup: backupAgora_ };
     const fn = acoes[req.acao];
     if (!fn) throw new Error('Ação desconhecida.');
     return json_({ ok: true, dados: fn(usuario, req) });
@@ -58,9 +68,13 @@ function firestoreUrl_(caminho) {
     '/databases/(default)/documents/' + caminho;
 }
 
+function cabecalhos_() {
+  return { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Goog-User-Project': P.getProperty('FIREBASE_PROJECT_ID') };
+}
+
 function firestoreGet_(caminho) {
   const r = UrlFetchApp.fetch(firestoreUrl_(caminho), {
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    headers: cabecalhos_(),
     muteHttpExceptions: true,
   });
   if (r.getResponseCode() === 404) return null;
@@ -140,7 +154,7 @@ function backupSemanal() {
   const dump = {};
   colecoes.forEach(function (c) { dump[c] = listarTudo_(c); });
   const pasta = pastaPorCaminho_('Backups');
-  const nome = 'backup-' + Utilities.formatDate(new Date(), FUSO, 'yyyy-MM-dd-HHmm') + '.json';
+  const nome = 'backup-' + Utilities.formatDate(new Date(), FUSO, 'yyyy-MM-dd-HHmmss') + '.json';
   pasta.createFile(nome, JSON.stringify(dump), 'application/json');
 
   const arquivos = [];
@@ -148,7 +162,15 @@ function backupSemanal() {
   while (it.hasNext()) arquivos.push(it.next());
   arquivos.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
   arquivos.slice(8).forEach(function (f) { f.setTrashed(true); });
-  console.log('backup ' + nome + ', mantidas ' + Math.min(arquivos.length, 8));
+  const r = { arquivo: nome, mantidas: Math.min(arquivos.length, 8), paraLixeira: Math.max(arquivos.length - 8, 0) };
+  console.log(JSON.stringify(r));
+  return r;
+}
+
+/** Backup sob demanda (botão do ADMIN). */
+function backupAgora_(u) {
+  if (u.perfil !== 'ADMIN') throw new Error('Somente ADMIN.');
+  return backupSemanal();
 }
 
 function listarTudo_(colecao) {
@@ -156,7 +178,7 @@ function listarTudo_(colecao) {
   let token = '';
   do {
     const r = UrlFetchApp.fetch(firestoreUrl_(colecao) + '?pageSize=300' + (token ? '&pageToken=' + token : ''), {
-      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      headers: cabecalhos_(),
     });
     const j = JSON.parse(r.getContentText());
     (j.documents || []).forEach(function (d) { docs.push(d); });
