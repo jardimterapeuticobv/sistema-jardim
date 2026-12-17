@@ -10,3 +10,4 @@
 - PWA mínimo: login Google, agenda do dia com cache offline, service worker.
 - Ponte Apps Script (rascunho) para Drive, Agenda, e-mail e backup.
 - CI de testes e publicação no GitHub Pages.
+- Repositório público, com checagem que barra CPF válido, e-mail real, chave privada e imagens (`npm run verificar:sensiveis`).

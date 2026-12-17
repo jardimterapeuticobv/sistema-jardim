@@ -9,6 +9,7 @@
     "build:prod": "node scripts/build.mjs prod",
     "dev": "node scripts/build.mjs dev --servir",
     "typecheck": "tsc --noEmit",
+    "verificar:sensiveis": "node scripts/verificar-sensiveis.mjs",
     "test": "npm run test:unit && npm run test:rules",
     "test:unit": "vitest run tests/unit",
     "test:rules": "firebase emulators:exec --only firestore,auth --project demo-jardim \"vitest run tests/rules\""

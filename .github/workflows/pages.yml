@@ -1,9 +1,5 @@
 name: Publicar (dev) no GitHub Pages
 
-# O repositório do código é privado. O Pages gratuito exige repositório público,
-# então só o front-end compilado (dist/) vai para jardimterapeuticobv/sistema-jardim-web.
-# Autenticação: deploy key com escrita só naquele repositório (segredo DEPLOY_KEY_WEB).
-
 on:
   push:
     branches: [main]
@@ -11,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: pages
@@ -19,6 +17,9 @@ concurrency:
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,15 +27,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run verificar:sensiveis
       - run: npm run build
-      - run: touch dist/.nojekyll
-      - uses: peaceiris/actions-gh-pages@v4
+      - uses: actions/upload-pages-artifact@v3
         with:
-          deploy_key: ${{ secrets.DEPLOY_KEY_WEB }}
-          external_repository: jardimterapeuticobv/sistema-jardim-web
-          publish_branch: main
-          publish_dir: dist
-          force_orphan: true
-          user_name: github-actions[bot]
-          user_email: 41898282+github-actions[bot]@users.noreply.github.com
-          commit_message: 'publicação a partir de ${{ github.sha }}'
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4
