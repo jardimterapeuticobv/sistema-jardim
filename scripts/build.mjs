@@ -17,7 +17,7 @@ const opcoes = {
   bundle: true,
   format: 'esm',
   minify: ambiente === 'prod',
-  sourcemap: ambiente === 'dev',
+  sourcemap: servir, // mapas só no servidor local; nada de código-fonte no repo público
   target: 'es2022',
   define: { __AMBIENTE__: JSON.stringify(ambiente) },
 };
