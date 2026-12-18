@@ -12,7 +12,9 @@ import {
 } from 'firebase/firestore';
 import { reservar, ConflitoAgenda, type NovoAtendimento } from '../../src/agenda/reservar';
 import { manaus } from '../../src/dominio/horario';
-import { definirAtivo, registrar, salvar, type Contexto } from '../../src/dados/repositorio';
+import { definirAtivo, lerPrivado, registrar, salvar, type Contexto } from '../../src/dados/repositorio';
+import { schemaFuncionario } from '../../src/schemas/funcionario';
+import { schemaPaciente } from '../../src/schemas/paciente';
 import type { Schema } from '../../src/dominio/schema';
 import { schemaUsuario } from '../../src/schemas/usuario';
 import { schemaClinica } from '../../src/schemas/clinica';
@@ -147,6 +149,36 @@ describe('ADMIN', () => {
       acao: 'EDITAR', colecao: 'servicos', docId: 's1', autor: 'u-admin', autorEmail: 'admin@teste.test',
       mudancas: [{ campo: 'nome', de: 'Terapia ABA', para: 'Terapia ABA Intensiva' }],
     });
+  });
+});
+
+describe('cadastros da Fase 2', () => {
+  const func = { nome: 'Bia Teste', vinculo: 'FUNCIONARIO', servicos: ['s1'], cpf: '52998224725', rg: '1234567',
+    email: 'bia@teste.test', disponibilidade: [{ dia: '1', inicio: '08:00', fim: '12:00' }] };
+
+  it('ADMIN grava funcionário: CPF vai para a ficha privada, que a SECRETARIA não lê', async () => {
+    const c = ctx('u-admin');
+    const id = await salvar(c, schemaFuncionario, null, func, null);
+    const pub = (await getDoc(doc(c.db, 'funcionarios', id))).data()!;
+    expect(pub.cpf).toBeUndefined();
+    expect(pub.disponibilidade).toHaveLength(1);
+    expect((await lerPrivado(c.db, 'funcionarios', id))?.cpf).toBe('52998224725');
+    await assertSucceeds(getDoc(doc(fs('u-sec'), 'funcionarios', id)));
+    await assertFails(getDoc(doc(fs('u-sec'), 'funcionarios', id, 'privado', 'ficha')));
+    // Edição atualiza as duas partes no mesmo lote.
+    const atual = { ...pub, ...(await lerPrivado(c.db, 'funcionarios', id)) };
+    await assertSucceeds(salvar(c, schemaFuncionario, id, { ...func, rg: '7654321' }, atual, { privadoExiste: true }));
+  });
+  it('SECRETARIA não grava funcionário nem ficha privada', async () => {
+    await assertFails(salvar(ctx('u-sec'), schemaFuncionario, null, func, null));
+  });
+  it('SECRETARIA cadastra paciente menor com autorizado (foto) e contatos', async () => {
+    const c = ctx('u-sec');
+    const p = { nome: 'Criança Fictícia', nascimento: '2019-03-10', contatos: [
+      { nome: 'Mãe Fictícia', parentesco: 'Mãe', rg: '1234567', autorizadoRetirar: true,
+        foto: { fileId: 'x', nome: 'foto.jpg', mime: 'image/jpeg' } }] };
+    const id = await salvar(c, schemaPaciente, null, p, null);
+    expect((await getDoc(doc(c.db, 'pacientes', id))).data()?.contatos[0].nome).toBe('Mãe Fictícia');
   });
 });
 

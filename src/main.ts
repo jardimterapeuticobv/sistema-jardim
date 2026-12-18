@@ -10,7 +10,10 @@ import type { Perfil, Usuario } from './dominio/perfis';
 import { schemaUsuario } from './schemas/usuario';
 import { telaAuditoria } from './telas/auditoria';
 import { emBreve, telaConfig, telaInicio, telaMais } from './telas/basicas';
-import { telaEdicao, telaLista } from './telas/cadastro';
+import { telaCadastro } from './telas/cadastro';
+import { schemaEspaco, schemaEspecialidade, schemaServico } from './schemas/base';
+import { schemaFuncionario } from './schemas/funcionario';
+import { schemaPaciente } from './schemas/paciente';
 import { h } from './ui/dom';
 import { caixaErro, mensagemDeErro } from './ui/erros';
 import { iniciarShell, type Tela } from './ui/shell';
@@ -18,16 +21,17 @@ import { iniciarShell, type Tela } from './ui/shell';
 const raiz = document.getElementById('app')!;
 let fecharShell: (() => void) | undefined;
 
-const listaUsuarios = telaLista(schemaUsuario, 'usuarios');
-const edicaoUsuario = telaEdicao(schemaUsuario, 'usuarios');
-
 const TELAS: Record<string, Tela> = {
   inicio: telaInicio,
   agenda: emBreve('Agenda', 'Fase 3'),
-  pacientes: emBreve('Pacientes', 'Fase 2'),
+  pacientes: telaCadastro(schemaPaciente, 'pacientes'),
   arquivos: emBreve('Arquivos', 'Fase 5'),
   mais: telaMais,
-  usuarios: (area, app, id) => (id ? edicaoUsuario(area, app, id) : listaUsuarios(area, app)),
+  funcionarios: telaCadastro(schemaFuncionario, 'funcionarios'),
+  servicos: telaCadastro(schemaServico, 'servicos'),
+  especialidades: telaCadastro(schemaEspecialidade, 'especialidades'),
+  espacos: telaCadastro(schemaEspaco, 'espacos'),
+  usuarios: telaCadastro(schemaUsuario, 'usuarios'),
   config: telaConfig,
   auditoria: telaAuditoria,
 };

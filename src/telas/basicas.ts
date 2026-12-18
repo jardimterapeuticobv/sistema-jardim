@@ -9,7 +9,8 @@ import { rotuloPerfil } from '../dominio/perfis';
 import { schemaClinica } from '../schemas/clinica';
 import { AMBIENTE } from '../config';
 import { h } from '../ui/dom';
-import { aviso, caixaErro } from '../ui/erros';
+import { aviso, caixaErro, mensagemDeErro } from '../ui/erros';
+import { criarIniciais } from './iniciais';
 import { formulario } from '../ui/formulario';
 import type { Tela } from '../ui/shell';
 
@@ -45,7 +46,28 @@ export const telaMais: Tela = (area, app) => {
   const admin = app.usuario.perfil === 'ADMIN';
   const item = (rota: string, rotulo: string, desc: string) =>
     h('a', { class: 'cartao', href: `#/${rota}` }, h('strong', { text: rotulo }), h('span', { class: 'discreto', text: desc }));
-  area.append(
+
+  // Base vazia: o ADMIN pode criar as especialidades e serviços iniciais com um clique.
+  const vazio = admin && store.lista('especialidades', String, true).length === 0 && store.lista('servicos', String, true).length === 0;
+  const iniciais = vazio ? h('button', { class: 'botao', text: 'Criar especialidades e serviços iniciais',
+    on: { click: async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      b.disabled = true;
+      b.textContent = 'Criando…';
+      try { await criarIniciais(app.ctx); aviso('Criados. Ajuste duração e valores em Serviços.'); b.remove(); }
+      catch (err) { aviso(mensagemDeErro(err)); b.disabled = false; b.textContent = 'Tentar de novo'; }
+    } } }) : null;
+
+  area.append(h('div', {},
+    h('h2', { text: 'Cadastros' }),
+    iniciais,
+    h('div', { class: 'cartoes' },
+      item('funcionarios', 'Funcionários', 'Terapeutas, estagiários e prestadores'),
+      item('servicos', 'Serviços', 'Duração, valor, cobrança e cor'),
+      item('especialidades', 'Especialidades', 'ABA, Psicologia…'),
+      item('espacos', 'Espaços', 'Salas e capacidade'),
+    ),
+    admin ? h('h2', { text: 'Administração' }) : null,
     h('div', { class: 'cartoes' },
       admin ? item('usuarios', 'Usuários', 'Quem acessa o sistema e com qual perfil') : null,
       admin ? item('config', 'Configurações', 'Dados da clínica e lembretes') : null,
@@ -54,7 +76,7 @@ export const telaMais: Tela = (area, app) => {
     h('p', { class: 'discreto', text: `${app.usuario.email} · ${rotuloPerfil(app.usuario.perfil)}` }),
     h('button', { class: 'botao secundario', text: 'Sair', on: { click: () => { store.parar(); signOut(auth); } } }),
     h('p', { class: 'discreto pequeno', text: `Ambiente: ${AMBIENTE}` }),
-  );
+  ));
 };
 
 export const telaConfig: Tela = (area, app) => {

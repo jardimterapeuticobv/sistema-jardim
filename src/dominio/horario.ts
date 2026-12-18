@@ -50,6 +50,17 @@ export function dataManaus(ms: number): string {
   return [d.getUTCDate(), d.getUTCMonth() + 1].map((n) => String(n).padStart(2, '0')).join('/') + '/' + d.getUTCFullYear();
 }
 
+/** "2026-12-31" (data de Manaus), formato dos campos de data. */
+export function isoManaus(ms: number): string {
+  return new Date(ms + FUSO_MANAUS_MIN * 60_000).toISOString().slice(0, 10);
+}
+
+/** "14:30" → 870 (minutos desde 00:00). */
+export const minutosDe = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+
 /** Início e fim (exclusivo) do dia de Manaus que contém o instante. */
 export function diaManaus(ms: number): Intervalo {
   const d = new Date(ms + FUSO_MANAUS_MIN * 60_000);
