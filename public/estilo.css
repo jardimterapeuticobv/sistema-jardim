@@ -151,7 +151,7 @@ legend { color: var(--salvia-700); font-weight: 700; padding: 0 6px; }
 .caixa-aviso ul { margin: 4px 0 0; padding-left: 18px; }
 .texto-email { white-space: pre-wrap; margin: 4px 0 0; }
 .total { font-size: 1.15rem; font-weight: 700; color: var(--salvia-700); margin: 0; }
-.rolagem { overflow-x: auto; margin-top: 12px; }
+.rolagem { position: relative; overflow-x: auto; margin-top: 12px; }
 .grade { border-collapse: collapse; background: var(--branco); border-radius: var(--raio); }
 .grade th, .grade td { padding: 4px; text-align: center; border-bottom: 1px solid var(--salvia-100); font-size: 0.9rem; }
 .grade th:first-child { text-align: left; padding: 4px 12px; position: sticky; left: 0; background: var(--branco); min-width: 130px; }

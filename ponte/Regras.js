@@ -79,11 +79,11 @@ function htmlOrcamento_(o, c, cliente, servicos, emissao) {
     return '<tr><td>' + nome + '</td><td class="n">' + escapar_(String(i.quantidade).replace('.', ',')) + '</td><td class="n">' +
       reais_(Math.round(i.valor * 100)) + '</td><td class="n">' + reais_(t.linhas[n]) + '</td></tr>';
   }).join('');
-  return '<html><head><meta charset="utf-8"><style>' +
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
     'body{font-family:Arial,sans-serif;color:#2f3a30;font-size:12px;margin:32px}h1{color:#4f6f53;font-size:22px;margin:0}' +
     'h2{color:#4f6f53;font-size:16px;margin:24px 0 8px}table{width:100%;border-collapse:collapse}' +
-    'th{background:#e8f0e8;text-align:left}th,td{padding:8px;border-bottom:1px solid #b5cdb6}.n{text-align:right}' +
-    '.d{color:#6b7a6c}.t{font-weight:bold;font-size:14px}</style></head><body>' +
+    'th{background:#e8f0e8;text-align:left}th,td{padding:8px;border-bottom:1px solid #b5cdb6;font-size:12px}.n{text-align:right}' +
+    '.d{color:#6b7a6c}.t td{font-weight:bold;font-size:14px}</style></head><body>' +
     (c.logoUri ? '<img src="' + escapar_(c.logoUri) + '" style="max-height:70px;max-width:240px"><br>' : '') +
     '<h1>' + escapar_(c.nome || 'Clínica') + '</h1><p class="d">' + contato + '</p>' +
     '<h2>Proposta ' + escapar_(o.numero) + '</h2>' +

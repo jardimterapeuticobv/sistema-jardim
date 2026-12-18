@@ -106,5 +106,8 @@ export const telaFrequencia: Tela = (area, app) => {
   }
 
   desenhar();
+  // Abre com o mês atual à vista (no celular a grade não cabe inteira).
+  const cabecalho = grade.querySelectorAll('thead th')[Number(mesAtual.slice(5))] as HTMLElement | undefined;
+  if (cabecalho) grade.scrollLeft = cabecalho.offsetLeft + cabecalho.offsetWidth - grade.clientWidth;
   app.aoMudar(desenhar);
 };
