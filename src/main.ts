@@ -1,90 +1,83 @@
-// Tela mínima do spike: login, perfil, agenda do dia (funciona sem rede).
+// Entrada do app: login → carregamento → shell.
 // Regra do projeto: nunca usar innerHTML com dados; só createElement/textContent.
 
-import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  initializeFirestore,
-  onSnapshot,
-  orderBy,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-  query,
-  where,
-} from 'firebase/firestore';
-import { AMBIENTE, firebaseConfig } from './config';
-import { diaManaus, horaManaus } from './dominio/horario';
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-// Cache persistente: os dados lidos ficam no aparelho e aparecem mesmo sem rede.
-const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-});
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { AMBIENTE } from './config';
+import { auth, db } from './dados/firebase';
+import * as store from './dados/store';
+import type { Perfil, Usuario } from './dominio/perfis';
+import { schemaUsuario } from './schemas/usuario';
+import { telaAuditoria } from './telas/auditoria';
+import { emBreve, telaConfig, telaInicio, telaMais } from './telas/basicas';
+import { telaEdicao, telaLista } from './telas/cadastro';
+import { h } from './ui/dom';
+import { caixaErro, mensagemDeErro } from './ui/erros';
+import { iniciarShell, type Tela } from './ui/shell';
 
 const raiz = document.getElementById('app')!;
+let fecharShell: (() => void) | undefined;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, texto?: string, classe?: string) {
-  const e = document.createElement(tag);
-  if (texto !== undefined) e.textContent = texto;
-  if (classe) e.className = classe;
-  return e;
-}
+const listaUsuarios = telaLista(schemaUsuario, 'usuarios');
+const edicaoUsuario = telaEdicao(schemaUsuario, 'usuarios');
 
-function tela(...filhos: Node[]) {
-  raiz.replaceChildren(...filhos);
-}
+const TELAS: Record<string, Tela> = {
+  inicio: telaInicio,
+  agenda: emBreve('Agenda', 'Fase 3'),
+  pacientes: emBreve('Pacientes', 'Fase 2'),
+  arquivos: emBreve('Arquivos', 'Fase 5'),
+  mais: telaMais,
+  usuarios: (area, app, id) => (id ? edicaoUsuario(area, app, id) : listaUsuarios(area, app)),
+  config: telaConfig,
+  auditoria: telaAuditoria,
+};
+
+// Coleções carregadas de uma vez ao entrar ("mostra e atualiza").
+const COLECOES_EQUIPE = ['config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes'];
 
 function telaLogin(msg?: string) {
-  const b = el('button', 'Entrar com Google', 'botao');
-  b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(() => telaLogin('Não foi possível entrar. Tente de novo.'));
-  tela(el('h1', 'Jardim Terapêutico'), ...(msg ? [el('p', msg, 'erro')] : []), b);
+  fecharShell?.();
+  fecharShell = undefined;
+  const entrar = h('button', { class: 'botao', text: 'Entrar com Google' });
+  entrar.addEventListener('click', () => {
+    signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => telaLogin(mensagemDeErro(e)));
+  });
+  raiz.replaceChildren(h('section', { class: 'tela-login' },
+    h('h1', { text: 'Jardim Terapêutico' }),
+    AMBIENTE === 'dev' ? h('p', { class: 'etiqueta', text: 'Ambiente de testes' }) : null,
+    msg ? h('p', { class: 'erro', text: msg }) : null,
+    entrar));
 }
 
-function telaAgenda(nome: string, perfil: string) {
-  const lista = el('ul', undefined, 'lista');
-  const status = el('p', 'Carregando…', 'discreto');
-  const sair = el('button', 'Sair', 'botao secundario');
-  sair.onclick = () => signOut(auth);
-  tela(el('h1', 'Agenda de hoje'), el('p', `${nome} · ${perfil}`, 'discreto'), status, lista, sair);
-
-  const hoje = diaManaus(Date.now());
-  const q = query(
-    collection(db, 'atendimentos'),
-    where('inicio', '>=', hoje.inicio),
-    where('inicio', '<', hoje.fim),
-    orderBy('inicio'),
-  );
-  // "Mostra e atualiza": o snapshot do cache chega primeiro, o do servidor depois.
-  onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
-    lista.replaceChildren(
-      ...snap.docs.map((d) => {
-        const a = d.data();
-        return el('li', `${horaManaus(a.inicio)}–${horaManaus(a.fim)} · ${a.pacienteNome} · ${a.terapeutaNome} · ${a.status}`);
-      }),
-    );
-    if (snap.empty) lista.replaceChildren(el('li', 'Nenhum atendimento hoje.'));
-    status.textContent = snap.metadata.fromCache ? 'Sem conexão: mostrando dados salvos no aparelho.' : 'Atualizado.';
-  }, () => { status.textContent = 'Não foi possível carregar a agenda. Tente de novo.'; });
+function telaCarregando() {
+  raiz.replaceChildren(h('section', { class: 'tela-login' },
+    h('h1', { text: 'Jardim Terapêutico' }),
+    h('div', { class: 'carregando', attrs: { 'aria-hidden': 'true' } }),
+    h('p', { class: 'discreto', text: 'Carregando dados…' })));
 }
 
-onAuthStateChanged(auth, async (u) => {
-  if (!u) return telaLogin();
+async function entrar(u: User) {
+  telaCarregando();
+  const email = (u.email ?? '').toLowerCase();
   try {
-    const perfil = await getDoc(doc(db, 'usuarios', u.uid));
-    const p = perfil.data();
-    if (!p || p.ativo !== true) {
+    const perfil = (await getDoc(doc(db, 'usuarios', email))).data();
+    if (!perfil || perfil.ativo !== true) {
       await signOut(auth);
       return telaLogin('Seu acesso não está liberado. Fale com a administração.');
     }
-    telaAgenda(u.displayName ?? '', p.perfil === 'ADMIN' ? 'Administrador(a)' : 'Coordenador(a) Administrativo(a)');
-  } catch {
-    telaLogin('Sem conexão e sem dados salvos. Tente de novo quando houver rede.');
+    const usuario: Usuario = { uid: u.uid, email, nome: String(perfil.nome ?? u.displayName ?? email), perfil: perfil.perfil as Perfil };
+    const colecoes = usuario.perfil === 'ADMIN' ? [...COLECOES_EQUIPE, 'usuarios'] : COLECOES_EQUIPE;
+    await store.iniciar(db, colecoes);
+    fecharShell = iniciarShell(raiz, usuario, { db, uid: u.uid, email }, TELAS);
+  } catch (e) {
+    raiz.replaceChildren(h('section', { class: 'tela-login' },
+      h('h1', { text: 'Jardim Terapêutico' }),
+      caixaErro(e, () => entrar(u)),
+      h('button', { class: 'botao secundario', text: 'Sair', on: { click: () => { store.parar(); signOut(auth); } } })));
   }
-});
+}
+
+onAuthStateChanged(auth, (u) => (u ? entrar(u) : telaLogin()));
 
 document.title = AMBIENTE === 'dev' ? 'Jardim (dev)' : 'Jardim Terapêutico';
 

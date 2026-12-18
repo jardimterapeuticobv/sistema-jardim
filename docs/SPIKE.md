@@ -49,7 +49,8 @@ Gatilhos instalados: lembrete diário 18:00 e backup domingo 03:00 (America/Mana
 - Tela "app não verificado" ao autorizar a ponte: normal para script próprio; só a clínica autoriza.
 - Ponte aceita qualquer chamador, mas só age com token válido **e** usuário ativo em `usuarios`.
 
-## Pendente para validar
-1. **Offline com dados no celular**: instalar o app pelo Chrome, abrir online, ligar modo avião e reabrir.
-2. **Grade de 15 min**: atendimentos sempre começam/terminam em :00, :15, :30, :45. Serve?
-3. **Volume de lembretes**: até 100 e-mails/dia bastam? (Se não: lembrete por convite do Agenda ou WhatsApp manual.)
+## Validação (17/12/2026)
+- Fase 0 aprovada.
+- Grade de 15 min: aprovada.
+- 100 e-mails/dia: suficiente.
+- Offline com dados no celular: **fica para testar depois** (instalar pelo Chrome, abrir online, modo avião, reabrir).

@@ -44,6 +44,12 @@ export function horaManaus(ms: number): string {
   return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
 }
 
+/** "31/12/2026" no horário de Manaus. */
+export function dataManaus(ms: number): string {
+  const d = new Date(ms + FUSO_MANAUS_MIN * 60_000);
+  return [d.getUTCDate(), d.getUTCMonth() + 1].map((n) => String(n).padStart(2, '0')).join('/') + '/' + d.getUTCFullYear();
+}
+
 /** Início e fim (exclusivo) do dia de Manaus que contém o instante. */
 export function diaManaus(ms: number): Intervalo {
   const d = new Date(ms + FUSO_MANAUS_MIN * 60_000);

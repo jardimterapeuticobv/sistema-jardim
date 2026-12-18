@@ -2,19 +2,25 @@ rules_version = '2';
 
 // Regras de segurança do Firestore.
 // Quem decide o acesso é este arquivo, não a tela.
-// Perfil do usuário: documento usuarios/{uid} com { perfil: 'ADMIN' | 'SECRETARIA', ativo: bool }.
-// Nada é apagado de verdade: delete é sempre proibido nos cadastros.
+// Perfil: documento usuarios/{e-mail Google} com { perfil: 'ADMIN' | 'SECRETARIA', ativo: bool }.
+// Nada é apagado de verdade: delete é sempre proibido.
+// Toda gravação de cadastro precisa vir com a sua linha de auditoria, no mesmo lote.
 
 service cloud.firestore {
   match /databases/{db}/documents {
 
     // ---------- Perfis ----------
     function caminho(colecao, id) { return /databases/$(db)/documents/$(colecao)/$(id); }
-    function logado() { return request.auth != null; }
-    function usuario() { return get(caminho('usuarios', request.auth.uid)).data; }
+    function logado() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+    function meuEmail() { return request.auth.token.email.lower(); }
+    function usuario() { return get(caminho('usuarios', meuEmail())).data; }
     function ativo() {
       return logado()
-        && exists(caminho('usuarios', request.auth.uid))
+        && exists(caminho('usuarios', meuEmail()))
         && usuario().ativo == true;
     }
     function admin() { return ativo() && usuario().perfil == 'ADMIN'; }
@@ -23,33 +29,61 @@ service cloud.firestore {
     // Status que ocupam terapeuta, paciente e espaço.
     function ocupa(status) { return status in ['AGENDADO', 'PRESENTE']; }
 
-    // ---------- Usuários e configurações ----------
-    match /usuarios/{uid} {
-      allow read: if (logado() && request.auth.uid == uid) || admin();
-      allow create, update: if admin();
+    // ---------- Carimbos e auditoria obrigatória ----------
+    // A linha auditoria/{ultimaAuditoria} precisa ser criada neste mesmo lote,
+    // por esta pessoa, apontando para este registro.
+    function auditado(colecao, id) {
+      let d = request.resource.data;
+      let a = getAfter(caminho('auditoria', d.ultimaAuditoria)).data;
+      return d.atualizadoPor == request.auth.uid
+        && d.atualizadoEm == request.time
+        && a.colecao == colecao
+        && a.docId == id
+        && a.autor == request.auth.uid
+        && a.em == request.time;
+    }
+    // Criação: carimbo de quem criou e começa ativo. Edição: carimbo de criação não muda.
+    function carimbos() {
+      let d = request.resource.data;
+      return resource == null
+        ? d.criadoPor == request.auth.uid && d.criadoEm == request.time && d.ativo == true
+        : d.criadoPor == resource.data.criadoPor && d.criadoEm == resource.data.criadoEm;
+    }
+    function gravar(colecao, id) { return auditado(colecao, id) && carimbos(); }
+
+    // ---------- Usuários e configurações (só ADMIN) ----------
+    match /usuarios/{email} {
+      allow read: if (logado() && meuEmail() == email) || admin();
+      allow create, update: if admin()
+        && gravar('usuarios', email)
+        && request.resource.data.email == email
+        && request.resource.data.perfil in ['ADMIN', 'SECRETARIA']
+        // Ninguém tira o próprio acesso de ADMIN (evita ficar sem administrador).
+        && (email != meuEmail()
+            || (request.resource.data.perfil == 'ADMIN' && request.resource.data.ativo == true));
       allow delete: if false;
     }
 
     match /config/{doc} {
       allow read: if equipe();
-      allow create, update: if admin();
+      allow create, update: if admin() && gravar('config', doc);
       allow delete: if false;
     }
 
     // ---------- Cadastros-base: só ADMIN escreve, SECRETARIA lê ----------
     match /especialidades/{id} {
       allow read: if equipe();
-      allow create, update: if admin();
+      allow create, update: if admin() && gravar('especialidades', id);
       allow delete: if false;
     }
     match /servicos/{id} {
       allow read: if equipe();
-      allow create, update: if admin();
+      allow create, update: if admin() && gravar('servicos', id);
       allow delete: if false;
     }
     match /espacos/{id} {
       allow read: if equipe();
-      allow create, update: if admin();
+      allow create, update: if admin() && gravar('espacos', id);
       allow delete: if false;
     }
 
@@ -58,22 +92,24 @@ service cloud.firestore {
     // CPF, RG, endereço e documentos ficam em funcionarios/{id}/privado/*, só ADMIN.
     match /funcionarios/{id} {
       allow read: if equipe();
-      allow create, update: if admin();
+      allow create, update: if admin() && gravar('funcionarios', id);
       allow delete: if false;
 
       match /privado/{doc} {
-        allow read, create, update: if admin();
+        allow read: if admin();
+        allow create, update: if admin() && gravar('funcionarios', id);
         allow delete: if false;
       }
     }
 
     // ---------- Pacientes: equipe cria e edita, ninguém exclui ----------
     match /pacientes/{id} {
-      allow read, create, update: if equipe();
+      allow read: if equipe();
+      allow create, update: if equipe() && gravar('pacientes', id);
       allow delete: if false;
     }
 
-    // ---------- Atendimentos ----------
+    // ---------- Atendimentos (auditoria detalhada entra na Fase 3) ----------
     match /atendimentos/{id} {
       allow read: if equipe();
       allow create: if equipe()
@@ -116,10 +152,14 @@ service cloud.firestore {
         );
     }
 
-    // ---------- Auditoria: só cresce ----------
+    // ---------- Auditoria: só cresce, só ADMIN lê ----------
     match /auditoria/{id} {
       allow read: if admin();
-      allow create: if equipe() && request.resource.data.autor == request.auth.uid;
+      allow create: if equipe()
+        && request.resource.data.autor == request.auth.uid
+        && request.resource.data.autorEmail == meuEmail()
+        && request.resource.data.em == request.time
+        && request.resource.data.acao in ['CRIAR', 'EDITAR', 'INATIVAR', 'REATIVAR', 'UPLOAD', 'VER'];
       allow update, delete: if false;
     }
   }

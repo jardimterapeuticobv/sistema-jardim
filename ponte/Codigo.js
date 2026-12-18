@@ -54,13 +54,15 @@ function autenticar_(idToken) {
     { method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true },
   );
   if (r.getResponseCode() !== 200) throw new Error('Sessão inválida. Entre de novo.');
-  const uid = JSON.parse(r.getContentText()).users[0].localId;
+  const conta = JSON.parse(r.getContentText()).users[0];
+  if (!conta.email || conta.emailVerified !== true) throw new Error('Acesso não liberado.');
+  const email = conta.email.toLowerCase();
 
-  // 2. Perfil no Firestore, lido com a credencial da própria clínica (dona do projeto).
-  const doc = firestoreGet_('usuarios/' + uid);
+  // 2. Perfil no Firestore (usuarios/{e-mail}), lido com a credencial da própria clínica.
+  const doc = firestoreGet_('usuarios/' + encodeURIComponent(email));
   if (!doc || !doc.fields || !doc.fields.ativo || doc.fields.ativo.booleanValue !== true)
     throw new Error('Acesso não liberado.');
-  return { uid: uid, perfil: doc.fields.perfil.stringValue };
+  return { uid: conta.localId, email: email, perfil: doc.fields.perfil.stringValue };
 }
 
 function firestoreUrl_(caminho) {
@@ -85,7 +87,7 @@ function firestoreGet_(caminho) {
 // ---------------- Ações ----------------
 
 function ping_(u) {
-  return { conta: Session.getEffectiveUser().getEmail(), uid: u.uid, perfil: u.perfil };
+  return { conta: Session.getEffectiveUser().getEmail(), uid: u.uid, email: u.email, perfil: u.perfil };
 }
 
 /** Cria (sob demanda) a pasta pelo caminho e grava o arquivo. Retorna fileId e dono. */

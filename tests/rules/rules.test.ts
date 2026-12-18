@@ -7,17 +7,40 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, type Firestore } from 'firebase/firestore';
+import {
+  collection, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc, writeBatch, type Firestore,
+} from 'firebase/firestore';
 import { reservar, ConflitoAgenda, type NovoAtendimento } from '../../src/agenda/reservar';
 import { manaus } from '../../src/dominio/horario';
+import { definirAtivo, registrar, salvar, type Contexto } from '../../src/dados/repositorio';
+import type { Schema } from '../../src/dominio/schema';
+import { schemaUsuario } from '../../src/schemas/usuario';
+import { schemaClinica } from '../../src/schemas/clinica';
 
 let env: RulesTestEnvironment;
 
+// Pessoas fictícias: uid -> e-mail.
+const EMAIL: Record<string, string> = {
+  'u-admin': 'admin@teste.test',
+  'u-sec': 'sec@teste.test',
+  'u-inativa': 'inativa@teste.test',
+  'u-estranho': 'estranho@teste.test',
+};
+
 // rules-unit-testing devolve a API "compat"; _delegate é a instância modular.
-const fs = (uid: string | null): Firestore => {
-  const ctx = uid ? env.authenticatedContext(uid) : env.unauthenticatedContext();
+const fs = (uid: string | null, verificado = true): Firestore => {
+  const ctx = uid
+    ? env.authenticatedContext(uid, { email: EMAIL[uid], email_verified: verificado })
+    : env.unauthenticatedContext();
   return (ctx.firestore() as unknown as { _delegate: Firestore })._delegate;
 };
+const ctx = (uid: string): Contexto => ({ db: fs(uid), uid, email: EMAIL[uid] });
+
+// Schemas mínimos para os testes (os reais chegam na Fase 2).
+const mini = (colecao: string): Schema => ({
+  colecao, titulo: colecao, tituloPlural: colecao, rotulo: (d) => String(d.nome),
+  campos: [{ nome: 'nome', rotulo: 'Nome', tipo: 'texto', obrigatorio: true }],
+});
 
 beforeAll(async () => {
   env = await initializeTestEnvironment({
@@ -29,16 +52,18 @@ afterAll(async () => env?.cleanup());
 
 beforeEach(async () => {
   await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = (ctx.firestore() as unknown as { _delegate: Firestore })._delegate;
-    await setDoc(doc(db, 'usuarios/u-admin'), { perfil: 'ADMIN', ativo: true });
-    await setDoc(doc(db, 'usuarios/u-sec'), { perfil: 'SECRETARIA', ativo: true });
-    await setDoc(doc(db, 'usuarios/u-inativa'), { perfil: 'ADMIN', ativo: false });
-    await setDoc(doc(db, 'servicos/s1'), { nome: 'Terapia ABA' });
-    await setDoc(doc(db, 'espacos/sala1'), { nome: 'Sala 1', capacidade: 1 });
-    await setDoc(doc(db, 'espacos/patio'), { nome: 'Pátio', capacidade: 2 });
-    await setDoc(doc(db, 'funcionarios/f1'), { nome: 'Ana Teste', vinculo: 'FUNCIONARIO' });
+  await env.withSecurityRulesDisabled(async (c) => {
+    const db = (c.firestore() as unknown as { _delegate: Firestore })._delegate;
+    const carimbo = { ativo: true, criadoPor: 'semente', criadoEm: new Date(0) };
+    await setDoc(doc(db, 'usuarios/admin@teste.test'), { ...carimbo, email: 'admin@teste.test', nome: 'Admin', perfil: 'ADMIN' });
+    await setDoc(doc(db, 'usuarios/sec@teste.test'), { ...carimbo, email: 'sec@teste.test', nome: 'Sec', perfil: 'SECRETARIA' });
+    await setDoc(doc(db, 'usuarios/inativa@teste.test'), { ...carimbo, email: 'inativa@teste.test', perfil: 'ADMIN', ativo: false });
+    await setDoc(doc(db, 'servicos/s1'), { ...carimbo, nome: 'Terapia ABA' });
+    await setDoc(doc(db, 'espacos/sala1'), { ...carimbo, nome: 'Sala 1', capacidade: 1 });
+    await setDoc(doc(db, 'espacos/patio'), { ...carimbo, nome: 'Pátio', capacidade: 2 });
+    await setDoc(doc(db, 'funcionarios/f1'), { ...carimbo, nome: 'Ana Teste', vinculo: 'FUNCIONARIO' });
     await setDoc(doc(db, 'funcionarios/f1/privado/ficha'), { cpf: '00000000000' });
+    await setDoc(doc(db, 'pacientes/p0'), { ...carimbo, nome: 'Paciente Semente' });
   });
 });
 
@@ -49,45 +74,122 @@ describe('perfis', () => {
   it('usuário inativo não lê', async () => {
     await assertFails(getDoc(doc(fs('u-inativa'), 'servicos/s1')));
   });
-  it('desconhecido (sem documento em usuarios) não lê', async () => {
+  it('desconhecido (e-mail fora de usuarios) não lê', async () => {
     await assertFails(getDoc(doc(fs('u-estranho'), 'servicos/s1')));
+  });
+  it('e-mail não verificado não entra', async () => {
+    await assertFails(getDoc(doc(fs('u-admin', false), 'servicos/s1')));
+  });
+  it('cada um lê o próprio perfil; SECRETARIA não lê o dos outros', async () => {
+    await assertSucceeds(getDoc(doc(fs('u-sec'), 'usuarios/sec@teste.test')));
+    await assertSucceeds(getDoc(doc(fs('u-estranho'), 'usuarios/estranho@teste.test')));
+    await assertFails(getDoc(doc(fs('u-sec'), 'usuarios/admin@teste.test')));
   });
 });
 
 describe('SECRETARIA', () => {
-  it('lê serviços, mas não cria nem edita cadastros-base', async () => {
-    const db = fs('u-sec');
-    await assertSucceeds(getDoc(doc(db, 'servicos/s1')));
-    await assertFails(setDoc(doc(db, 'servicos/s2'), { nome: 'X' }));
-    await assertFails(updateDoc(doc(db, 'espacos/sala1'), { capacidade: 5 }));
-    await assertFails(setDoc(doc(db, 'especialidades/e1'), { nome: 'X' }));
-    await assertFails(updateDoc(doc(db, 'funcionarios/f1'), { nome: 'Outro' }));
+  it('lê serviços, mas não cria nem edita cadastros-base (nem com auditoria)', async () => {
+    const c = ctx('u-sec');
+    await assertSucceeds(getDoc(doc(c.db, 'servicos/s1')));
+    await assertFails(salvar(c, mini('servicos'), null, { nome: 'X' }, null));
+    await assertFails(salvar(c, mini('especialidades'), null, { nome: 'X' }, null));
+    await assertFails(salvar(c, mini('funcionarios'), 'f1', { nome: 'Outro' }, { nome: 'Ana Teste' }));
+    await assertFails(updateDoc(doc(c.db, 'espacos/sala1'), { capacidade: 5 }));
   });
   it('não lê dados privados do funcionário (CPF, RG, contratos)', async () => {
     const db = fs('u-sec');
     await assertSucceeds(getDoc(doc(db, 'funcionarios/f1')));
     await assertFails(getDoc(doc(db, 'funcionarios/f1/privado/ficha')));
   });
-  it('não lê auditoria nem altera usuários', async () => {
-    const db = fs('u-sec');
-    await assertFails(getDoc(doc(db, 'auditoria/a1')));
-    await assertFails(updateDoc(doc(db, 'usuarios/u-sec'), { perfil: 'ADMIN' }));
+  it('não lê auditoria, não altera usuários nem configurações', async () => {
+    const c = ctx('u-sec');
+    await assertFails(getDocs(collection(c.db, 'auditoria')));
+    await assertFails(salvar(c, schemaUsuario, 'sec@teste.test',
+      { nome: 'Sec', email: 'sec@teste.test', perfil: 'ADMIN' }, { nome: 'Sec', email: 'sec@teste.test', perfil: 'SECRETARIA' }));
+    await assertFails(salvar(c, schemaClinica, null, { nome: 'Clínica Teste' }, null));
   });
-  it('cria e edita paciente, mas não exclui', async () => {
-    const db = fs('u-sec');
-    await assertSucceeds(setDoc(doc(db, 'pacientes/p1'), { nome: 'Criança Fictícia' }));
-    await assertFails(deleteDoc(doc(db, 'pacientes/p1')));
+  it('cria, edita e inativa paciente, mas não exclui', async () => {
+    const c = ctx('u-sec');
+    const id = await salvar(c, mini('pacientes'), null, { nome: 'Criança Fictícia' }, null);
+    await assertSucceeds(salvar(c, mini('pacientes'), id, { nome: 'Criança Fictícia 2' }, { nome: 'Criança Fictícia' }));
+    await assertSucceeds(definirAtivo(c, mini('pacientes'), id, { nome: 'Criança Fictícia 2' }, false));
+    await assertFails(deleteDoc(doc(c.db, 'pacientes', id)));
   });
 });
 
 describe('ADMIN', () => {
   it('escreve cadastros-base e lê dados privados', async () => {
-    const db = fs('u-admin');
-    await assertSucceeds(setDoc(doc(db, 'servicos/s2'), { nome: 'Recreação' }));
-    await assertSucceeds(getDoc(doc(db, 'funcionarios/f1/privado/ficha')));
+    const c = ctx('u-admin');
+    await assertSucceeds(salvar(c, mini('servicos'), null, { nome: 'Recreação' }, null));
+    await assertSucceeds(getDoc(doc(c.db, 'funcionarios/f1/privado/ficha')));
   });
   it('nem o ADMIN apaga de verdade', async () => {
     await assertFails(deleteDoc(doc(fs('u-admin'), 'servicos/s1')));
+  });
+  it('cadastra usuário pelo e-mail e a pessoa já consegue entrar', async () => {
+    const c = ctx('u-admin');
+    await assertSucceeds(salvar(c, schemaUsuario, null, { nome: 'Nova', email: 'Estranho@Teste.test', perfil: 'SECRETARIA' }, null));
+    await assertSucceeds(getDoc(doc(fs('u-estranho'), 'servicos/s1')));
+  });
+  it('não tira o próprio acesso de ADMIN', async () => {
+    const c = ctx('u-admin');
+    const eu = { nome: 'Admin', email: 'admin@teste.test', perfil: 'ADMIN' };
+    await assertFails(salvar(c, schemaUsuario, 'admin@teste.test', { ...eu, perfil: 'SECRETARIA' }, eu));
+    await assertFails(definirAtivo(c, schemaUsuario, 'admin@teste.test', eu, false));
+    await assertSucceeds(definirAtivo(c, schemaUsuario, 'sec@teste.test', { nome: 'Sec', email: 'sec@teste.test' }, false));
+  });
+  it('lê a auditoria com o que mudou', async () => {
+    const c = ctx('u-admin');
+    await salvar(c, mini('servicos'), 's1', { nome: 'Terapia ABA Intensiva' }, { nome: 'Terapia ABA' });
+    const linhas = (await getDocs(collection(c.db, 'auditoria'))).docs.map((d) => d.data());
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]).toMatchObject({
+      acao: 'EDITAR', colecao: 'servicos', docId: 's1', autor: 'u-admin', autorEmail: 'admin@teste.test',
+      mudancas: [{ campo: 'nome', de: 'Terapia ABA', para: 'Terapia ABA Intensiva' }],
+    });
+  });
+});
+
+describe('auditoria obrigatória', () => {
+  it('gravar sem linha de auditoria é recusado', async () => {
+    const db = fs('u-admin');
+    await assertFails(setDoc(doc(db, 'servicos/s9'), {
+      nome: 'X', ativo: true, criadoPor: 'u-admin', criadoEm: serverTimestamp(),
+      atualizadoPor: 'u-admin', atualizadoEm: serverTimestamp(),
+    }));
+  });
+  it('auditoria apontando para outro registro é recusada', async () => {
+    const db = fs('u-admin');
+    const lote = writeBatch(db);
+    const aud = doc(collection(db, 'auditoria'));
+    lote.set(aud, { acao: 'CRIAR', colecao: 'servicos', docId: 'OUTRO', resumo: '', mudancas: [],
+      autor: 'u-admin', autorEmail: 'admin@teste.test', em: serverTimestamp() });
+    lote.set(doc(db, 'servicos/s9'), { nome: 'X', ativo: true, criadoPor: 'u-admin', criadoEm: serverTimestamp(),
+      atualizadoPor: 'u-admin', atualizadoEm: serverTimestamp(), ultimaAuditoria: aud.id });
+    await assertFails(lote.commit());
+  });
+  it('não dá para forjar o autor nem mexer na auditoria depois', async () => {
+    const c = ctx('u-sec');
+    await assertFails(setDoc(doc(c.db, 'auditoria/x'), { acao: 'VER', colecao: 'pacientes', docId: 'p0', resumo: '',
+      mudancas: [], autor: 'u-admin', autorEmail: 'admin@teste.test', em: serverTimestamp() }));
+    await assertSucceeds(registrar(c, 'VER', 'pacientes', 'p0', 'Paciente Semente'));
+    await env.withSecurityRulesDisabled(async (x) => {
+      const db = (x.firestore() as unknown as { _delegate: Firestore })._delegate;
+      await setDoc(doc(db, 'auditoria/fixa'), { acao: 'VER', autor: 'u-admin' });
+    });
+    await assertFails(updateDoc(doc(fs('u-admin'), 'auditoria/fixa'), { acao: 'EDITAR' }));
+    await assertFails(deleteDoc(doc(fs('u-admin'), 'auditoria/fixa')));
+  });
+  it('edição não pode trocar quem criou', async () => {
+    const c = ctx('u-admin');
+    const id = await salvar(c, mini('servicos'), null, { nome: 'Novo' }, null);
+    const lote = writeBatch(c.db);
+    const aud = doc(collection(c.db, 'auditoria'));
+    lote.set(aud, { acao: 'EDITAR', colecao: 'servicos', docId: id, resumo: '', mudancas: [],
+      autor: 'u-admin', autorEmail: 'admin@teste.test', em: serverTimestamp() });
+    lote.update(doc(c.db, 'servicos', id), { criadoPor: 'outra', atualizadoPor: 'u-admin',
+      atualizadoEm: serverTimestamp(), ultimaAuditoria: aud.id });
+    await assertFails(lote.commit());
   });
 });
 
