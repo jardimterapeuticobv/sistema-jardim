@@ -9,8 +9,8 @@ ui-debug.log*
 .clasp.json
 .clasprc.json
 # nunca versionar dados reais
-dados/
-backups/
+/dados/
+/backups/
 *.jpg
 *.jpeg
 *.png
