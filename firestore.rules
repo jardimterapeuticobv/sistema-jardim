@@ -109,47 +109,85 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---------- Atendimentos (auditoria detalhada entra na Fase 3) ----------
+    // ---------- Atendimentos e séries ----------
+    // Só ADMIN agenda fora da disponibilidade ("forcado"), e sempre com justificativa.
+    function forcadoOk() {
+      let f = request.resource.data.get('forcado', null);
+      return f == null
+        || (resource != null && resource.data.get('forcado', null) == f)
+        || (admin() && f.justificativa is string && f.justificativa.size() >= 5);
+    }
+    // Quem ocupa horário precisa estar travado no mesmo lote: terapeuta e paciente,
+    // na primeira e na última casa (as rules não fazem laço; a tela trava todas).
+    function travaDe(tipo, recursoId, casa, id) {
+      return getAfter(caminho('travas', tipo + '_' + recursoId + '_' + string(casa))).data.atendimentoId == id;
+    }
+    function travado(id) {
+      let d = request.resource.data;
+      let c0 = int(d.inicio / 900000);
+      let c1 = int(d.fim / 900000) - 1;
+      return !ocupa(d.status) || d.get('ativo', true) == false
+        || (travaDe('terapeuta', d.terapeutaId, c0, id) && travaDe('terapeuta', d.terapeutaId, c1, id)
+            && travaDe('paciente', d.pacienteId, c0, id) && travaDe('paciente', d.pacienteId, c1, id));
+    }
     match /atendimentos/{id} {
       allow read: if equipe();
-      allow create: if equipe()
-        && request.resource.data.status == 'AGENDADO'
-        && request.resource.data.criadoPor == request.auth.uid;
-      allow update: if equipe()
-        && request.resource.data.atualizadoPor == request.auth.uid;
+      allow create, update: if equipe()
+        && gravar('atendimentos', id)
+        && request.resource.data.status in ['AGENDADO', 'PRESENTE', 'FALTA_JUSTIFICADA', 'FALTA', 'CANCELADO', 'REMARCADO']
+        && (resource != null || request.resource.data.status == 'AGENDADO')
+        && request.resource.data.inicio is int
+        && request.resource.data.fim is int
+        && request.resource.data.inicio % 900000 == 0
+        && request.resource.data.fim % 900000 == 0
+        && request.resource.data.fim > request.resource.data.inicio
+        && forcadoOk()
+        && travado(id);
+      allow delete: if false;
+    }
+    match /series/{id} {
+      allow read: if equipe();
+      allow create, update: if equipe() && gravar('series', id);
       allow delete: if false;
     }
 
     // ---------- Travas de horário (garantia contra conflito e concorrência) ----------
-    // Uma trava por recurso e por casa de 15 min. Id: {tipo}_{recursoId}_{casa}.
-    //  - terapeuta_ e paciente_: exclusivas. Criar uma que já existe é "update", que é proibido.
-    //    Assim, duas reservas simultâneas no mesmo horário: uma passa, a outra é recusada.
-    //  - espaco_: contador com a lista de atendimentos, limitado à capacidade do espaço.
+    // Um documento por recurso e por casa de 15 min (900000 ms):
+    //   terapeuta_{id}_{casa}, paciente_{id}_{casa}      → exclusivas
+    //   espaco_{id}_{casa}_{vaga}, vaga < capacidade      → o espaço comporta "capacidade" atendimentos
+    // Uma trava só pode existir enquanto o atendimento dela ocupa aquele recurso naquela casa.
+    // Duas reservas simultâneas disputam o mesmo documento: uma passa, a outra é recusada.
+    function cobre(at, t) {
+      return at.status in ['AGENDADO', 'PRESENTE']
+        && at.get('ativo', true) != false
+        && ((t.tipo == 'terapeuta' && at.terapeutaId == t.recursoId)
+            || (t.tipo == 'paciente' && at.pacienteId == t.recursoId)
+            || (t.tipo == 'espaco' && at.espacoId == t.recursoId))
+        && at.inicio <= t.casa * 900000
+        && t.casa * 900000 < at.fim;
+    }
+    function atendimentoDepois(t) { return getAfter(caminho('atendimentos', t.atendimentoId)).data; }
+    function travaBemFormada(travaId, t) {
+      return t.casa is int && t.vaga is int
+        && (t.tipo in ['terapeuta', 'paciente']
+              ? travaId == t.tipo + '_' + t.recursoId + '_' + string(t.casa) && t.vaga == 0
+              : t.tipo == 'espaco'
+                && travaId == 'espaco_' + t.recursoId + '_' + string(t.casa) + '_' + string(t.vaga)
+                && t.vaga >= 0
+                && t.vaga < get(caminho('espacos', t.recursoId)).data.capacidade);
+    }
     match /travas/{travaId} {
       allow read: if equipe();
-
-      // Exclusivas
       allow create: if equipe()
-        && (travaId.matches('terapeuta_.*') || travaId.matches('paciente_.*'))
-        && ocupa(getAfter(caminho('atendimentos', request.resource.data.atendimentoId)).data.status);
-      allow delete: if equipe()
-        && (travaId.matches('terapeuta_.*') || travaId.matches('paciente_.*'))
-        && !ocupa(getAfter(caminho('atendimentos', resource.data.atendimentoId)).data.status);
-
-      // Espaço: criar com 1 atendimento; incluir ou retirar 1 por vez, sem passar da capacidade.
-      allow create: if equipe()
-        && travaId.matches('espaco_' + request.resource.data.espacoId + '_.*')
-        && request.resource.data.atendimentos.size() == 1
-        && get(caminho('espacos', request.resource.data.espacoId)).data.capacidade >= 1;
+        && travaBemFormada(travaId, request.resource.data)
+        && cobre(atendimentoDepois(request.resource.data), request.resource.data);
+      // Trocar de dono: só se o dono anterior não usa mais a casa.
       allow update: if equipe()
-        && travaId.matches('espaco_.*')
-        && request.resource.data.espacoId == resource.data.espacoId
-        && (
-          (request.resource.data.atendimentos.size() == resource.data.atendimentos.size() + 1
-            && request.resource.data.atendimentos.size()
-               <= get(caminho('espacos', resource.data.espacoId)).data.capacidade)
-          || request.resource.data.atendimentos.size() == resource.data.atendimentos.size() - 1
-        );
+        && travaBemFormada(travaId, request.resource.data)
+        && !cobre(atendimentoDepois(resource.data), resource.data)
+        && cobre(atendimentoDepois(request.resource.data), request.resource.data);
+      allow delete: if equipe()
+        && !cobre(atendimentoDepois(resource.data), resource.data);
     }
 
     // ---------- Auditoria: só cresce, só ADMIN lê ----------

@@ -30,7 +30,10 @@ function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
     const usuario = autenticar_(req.idToken);
-    const acoes = { ping: ping_, upload: upload_, ler: ler_, evento: evento_, cota: cota_, backup: backupAgora_ };
+    const acoes = {
+      ping: ping_, upload: upload_, ler: ler_, evento: evento_, cota: cota_, backup: backupAgora_,
+      sincronizar: sincronizar_, pendentes: pendentesAgora_, gatilhos: gatilhosAgora_,
+    };
     const fn = acoes[req.acao];
     if (!fn) throw new Error('Ação desconhecida.');
     return json_({ ok: true, dados: fn(usuario, req) });
@@ -198,6 +201,246 @@ function cota_() {
   return { emailsRestantesHoje: MailApp.getRemainingDailyQuota() };
 }
 
+// ---------------- Espelho no Google Agenda ----------------
+// O Firestore é a fonte da verdade; o Agenda só espelha.
+//  - Série: 1 evento recorrente (RRULE). Ocorrência cancelada/remarcada/pulada vira instância
+//    cancelada; ocorrência movida ("só este") vira instância com outro horário.
+//  - Atendimento único: 1 evento simples.
+// Ao terminar, grava sincronizacao = OK (ou ERRO, com a mensagem) no próprio registro.
+
+const OCUPA = ['AGENDADO', 'PRESENTE'];
+const MOSTRA = ['AGENDADO', 'PRESENTE', 'FALTA', 'FALTA_JUSTIFICADA']; // aconteceu ou vai acontecer
+
+function sincronizar_(u, req) {
+  if (req.serieId) return sincronizarSerie_(String(req.serieId));
+  if (req.atendimentoId) return sincronizarAtendimento_(String(req.atendimentoId));
+  throw new Error('Nada para sincronizar.');
+}
+
+/** Atendimento único (ou repassa para a série). */
+function sincronizarAtendimento_(id) {
+  const d = firestoreGet_('atendimentos/' + id);
+  if (!d) throw new Error('Atendimento não encontrado.');
+  const a = deFirestore_(d.fields);
+  if (a.serieId) return sincronizarSerie_(a.serieId);
+  try {
+    const ativo = a.ativo !== false && MOSTRA.indexOf(a.status) >= 0;
+    let eventoId = a.eventoId || null;
+    if (!ativo) {
+      if (eventoId) removerEvento_(eventoId);
+      eventoId = null;
+    } else {
+      const corpo = corpoEvento_(a, new Date(a.inicio), new Date(a.fim), null);
+      eventoId = gravarEvento_(eventoId, corpo);
+    }
+    marcar_([{ caminho: 'atendimentos/' + id, eventoId: eventoId }], 'OK', '');
+    return { eventoId: eventoId };
+  } catch (err) {
+    marcar_([{ caminho: 'atendimentos/' + id }], 'ERRO', String(err.message || err));
+    throw err;
+  }
+}
+
+function sincronizarSerie_(id) {
+  const d = firestoreGet_('series/' + id);
+  if (!d) throw new Error('Série não encontrada.');
+  const s = deFirestore_(d.fields);
+  const lista = consultar_('atendimentos', 'serieId', id).map(function (x) {
+    const a = deFirestore_(x.fields);
+    a._caminho = 'atendimentos/' + x.name.split('/').pop();
+    return a;
+  });
+  const alvos = [{ caminho: 'series/' + id }].concat(lista.map(function (a) { return { caminho: a._caminho }; }));
+  try {
+    let eventoId = s.eventoId || null;
+    if (s.ativo === false) {
+      if (eventoId) removerEvento_(eventoId);
+      eventoId = null;
+    } else {
+      const inicio = instante_(s.dataInicio, s.horaInicio);
+      const fim = instante_(s.dataInicio, s.horaFim);
+      const rrule = 'RRULE:FREQ=WEEKLY;INTERVAL=' + (s.tipo === 'QUINZENAL' ? 2 : 1) +
+        ';UNTIL=' + Utilities.formatDate(new Date(instante_(s.dataFim, '23:59').getTime() + 59000), 'UTC', "yyyyMMdd'T'HHmmss'Z'");
+      eventoId = gravarEvento_(eventoId, corpoEvento_(s, inicio, fim, [rrule]));
+      ajustarInstancias_(eventoId, lista);
+    }
+    alvos[0].eventoId = eventoId;
+    marcar_(alvos, 'OK', '');
+    return { eventoId: eventoId, ocorrencias: lista.length };
+  } catch (err) {
+    marcar_(alvos, 'ERRO', String(err.message || err));
+    throw err;
+  }
+}
+
+/** Cancela, restaura ou move cada instância conforme o atendimento correspondente. */
+function ajustarInstancias_(eventoId, lista) {
+  const porOrigem = {};
+  lista.forEach(function (a) { if (a.inicioSerie) porOrigem[a.inicioSerie] = a; });
+  let token = null;
+  do {
+    const r = Calendar.Events.instances(calendarioId_(), eventoId, { showDeleted: true, maxResults: 250, pageToken: token });
+    (r.items || []).forEach(function (inst) {
+      const origem = new Date(inst.originalStartTime.dateTime).getTime();
+      const a = porOrigem[origem];
+      const deveMostrar = !!a && a.ativo !== false && MOSTRA.indexOf(a.status) >= 0;
+      if (!deveMostrar) {
+        if (inst.status !== 'cancelled') Calendar.Events.patch({ status: 'cancelled' }, calendarioId_(), inst.id, { sendUpdates: 'all' });
+        return;
+      }
+      const ini = new Date(a.inicio).getTime(), fim = new Date(a.fim).getTime();
+      const mudou = inst.status === 'cancelled'
+        || new Date(inst.start.dateTime).getTime() !== ini || new Date(inst.end.dateTime).getTime() !== fim
+        || (inst.location || '') !== (a.espacoNome || '');
+      if (mudou) {
+        const corpo = corpoEvento_(a, new Date(ini), new Date(fim), null);
+        corpo.status = 'confirmed';
+        Calendar.Events.patch(corpo, calendarioId_(), inst.id, { sendUpdates: 'all' });
+      }
+    });
+    token = r.nextPageToken;
+  } while (token);
+}
+
+/** Título "Serviço – Paciente", local = espaço, convite ao terapeuta (e responsáveis, se pedido). */
+function corpoEvento_(a, inicio, fim, recorrencia) {
+  const convidados = [];
+  const ficha = firestoreGet_('funcionarios/' + a.terapeutaId + '/privado/ficha');
+  const emailTerapeuta = ficha && ficha.fields && ficha.fields.email && ficha.fields.email.stringValue;
+  if (emailTerapeuta) convidados.push(emailTerapeuta);
+  if (a.convidarResponsaveis) {
+    const p = firestoreGet_('pacientes/' + a.pacienteId);
+    const contatos = p ? (deFirestore_(p.fields).contatos || []) : [];
+    contatos.forEach(function (c) { if (c.responsavel && c.email && convidados.indexOf(c.email) < 0) convidados.push(c.email); });
+  }
+  const corpo = {
+    summary: a.servicoNome + ' – ' + a.pacienteNome,
+    location: a.espacoNome || '',
+    description: 'Terapeuta: ' + a.terapeutaNome + '\nAgendado pelo sistema da clínica.',
+    start: { dateTime: inicio.toISOString(), timeZone: FUSO },
+    end: { dateTime: fim.toISOString(), timeZone: FUSO },
+    attendees: convidados.map(function (e) { return { email: e }; }),
+    guestsCanModify: false,
+    guestsCanInviteOthers: false,
+  };
+  if (recorrencia) corpo.recurrence = recorrencia;
+  return corpo;
+}
+
+/** Atualiza o evento (se ainda existir) ou cria outro. Devolve o id. */
+function gravarEvento_(eventoId, corpo) {
+  if (eventoId) {
+    try {
+      const atual = Calendar.Events.get(calendarioId_(), eventoId);
+      if (atual.status !== 'cancelled') {
+        Calendar.Events.patch(corpo, calendarioId_(), eventoId, { sendUpdates: 'all' });
+        return eventoId;
+      }
+    } catch (e) { /* apagado à mão no Agenda: cria de novo */ }
+  }
+  return Calendar.Events.insert(corpo, calendarioId_(), { sendUpdates: 'all' }).id;
+}
+
+function removerEvento_(eventoId) {
+  try { Calendar.Events.remove(calendarioId_(), eventoId, { sendUpdates: 'all' }); } catch (e) { /* já não existe */ }
+}
+
+/** "2027-03-10" + "14:00" no fuso de Manaus → Date. */
+function instante_(data, hora) {
+  return new Date(data + 'T' + hora + ':00-04:00');
+}
+
+/** Pendentes: chamado pelo gatilho a cada 30 min e pelo botão "sincronizar pendentes". */
+function sincronizarPendentes() {
+  const feitas = {};
+  let ok = 0, erro = 0;
+  ['series', 'atendimentos'].forEach(function (col) {
+    ['PENDENTE', 'ERRO'].forEach(function (st) {
+      consultar_(col, 'sincronizacao', st).slice(0, 40).forEach(function (d) {
+        const id = d.name.split('/').pop();
+        const f = deFirestore_(d.fields);
+        const chave = col === 'series' ? 's:' + id : (f.serieId ? 's:' + f.serieId : 'a:' + id);
+        if (feitas[chave]) return;
+        feitas[chave] = true;
+        try {
+          if (chave.indexOf('s:') === 0) sincronizarSerie_(chave.slice(2)); else sincronizarAtendimento_(id);
+          ok++;
+        } catch (e) { erro++; console.error(chave, e); }
+      });
+    });
+  });
+  console.log('pendentes: ' + ok + ' ok, ' + erro + ' com erro');
+  return { ok: ok, erro: erro };
+}
+
+function pendentesAgora_() { return sincronizarPendentes(); }
+
+function gatilhosAgora_(u) {
+  if (u.perfil !== 'ADMIN') throw new Error('Somente ADMIN.');
+  instalarGatilhos();
+  return ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+}
+
+// ---------------- Firestore REST (credencial da clínica) ----------------
+
+/** Documentos de uma coleção com campo == valor (texto). */
+function consultar_(colecao, campo, valor) {
+  const url = 'https://firestore.googleapis.com/v1/projects/' + P.getProperty('FIREBASE_PROJECT_ID') +
+    '/databases/(default)/documents:runQuery';
+  const r = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', headers: cabecalhos_(), muteHttpExceptions: true,
+    payload: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: colecao }],
+      where: { fieldFilter: { field: { fieldPath: campo }, op: 'EQUAL', value: { stringValue: valor } } },
+    } }),
+  });
+  if (r.getResponseCode() !== 200) throw new Error('Falha ao consultar o banco (' + r.getResponseCode() + ').');
+  return JSON.parse(r.getContentText()).filter(function (x) { return x.document; }).map(function (x) { return x.document; });
+}
+
+/** Grava o resultado da sincronização (só estes campos) em vários documentos de uma vez. */
+function marcar_(alvos, status, erro) {
+  const base = 'projects/' + P.getProperty('FIREBASE_PROJECT_ID') + '/databases/(default)/documents/';
+  const writes = alvos.map(function (a) {
+    const fields = {
+      sincronizacao: { stringValue: status },
+      erroSincronizacao: { stringValue: erro.slice(0, 300) },
+      sincronizadoEm: { timestampValue: new Date().toISOString() },
+    };
+    const mask = ['sincronizacao', 'erroSincronizacao', 'sincronizadoEm'];
+    if (a.hasOwnProperty('eventoId')) {
+      fields.eventoId = a.eventoId ? { stringValue: a.eventoId } : { nullValue: null };
+      mask.push('eventoId');
+    }
+    return { update: { name: base + a.caminho, fields: fields }, updateMask: { fieldPaths: mask }, currentDocument: { exists: true } };
+  });
+  for (let i = 0; i < writes.length; i += 400) {
+    const r = UrlFetchApp.fetch(firestoreUrl_('').replace(/\/$/, '') + ':commit', {
+      method: 'post', contentType: 'application/json', headers: cabecalhos_(), muteHttpExceptions: true,
+      payload: JSON.stringify({ writes: writes.slice(i, i + 400) }),
+    });
+    if (r.getResponseCode() !== 200) console.error('marcar_: ' + r.getContentText());
+  }
+}
+
+/** Converte campos do Firestore REST em objeto comum. */
+function deFirestore_(fields) {
+  const o = {};
+  Object.keys(fields || {}).forEach(function (k) { o[k] = valor_(fields[k]); });
+  return o;
+}
+function valor_(v) {
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('mapValue' in v) return deFirestore_(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(valor_);
+  return null;
+}
+
 // ---------------- Tarefas agendadas ----------------
 
 /** Lembrete diário (gatilho por horário). No spike só registra a cota e manda 1 e-mail à própria clínica. */
@@ -209,7 +452,7 @@ function lembreteDiario() {
 
 /** Backup semanal: exporta coleções em JSON para Backups/ e guarda só as 8 últimas cópias. */
 function backupSemanal() {
-  const colecoes = ['usuarios', 'config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes', 'atendimentos'];
+  const colecoes = ['usuarios', 'config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes', 'atendimentos', 'series'];
   const dump = {};
   colecoes.forEach(function (c) { dump[c] = listarTudo_(c); });
   // Fichas privadas dos funcionários (subcoleção).
@@ -257,4 +500,5 @@ function instalarGatilhos() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('lembreteDiario').timeBased().atHour(18).everyDays(1).inTimezone(FUSO).create();
   ScriptApp.newTrigger('backupSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(FUSO).create();
+  ScriptApp.newTrigger('sincronizarPendentes').timeBased().everyMinutes(30).create();
 }

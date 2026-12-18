@@ -65,7 +65,7 @@ export function iniciarShell(raiz: HTMLElement, usuario: Usuario, ctx: Contexto,
     const tela = telas[base];
     if (!tela || !podeVer(usuario.perfil, base)) { location.hash = '#/inicio'; return; }
 
-    const ativo = DO_MAIS.includes(base) ? 'mais' : base;
+    const ativo = DO_MAIS.includes(base) ? 'mais' : base === 'resumo' ? 'pacientes' : base;
     links.forEach((a, i) => a.classList.toggle('ativo', MENU[i].rota === ativo));
     area.replaceChildren();
     const app: App = {

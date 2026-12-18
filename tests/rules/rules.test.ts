@@ -10,7 +10,9 @@ import {
 import {
   collection, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc, writeBatch, type Firestore,
 } from 'firebase/firestore';
-import { reservar, ConflitoAgenda, type NovoAtendimento } from '../../src/agenda/reservar';
+import { aplicar, ConflitoAgenda, novoAtendimentoId } from '../../src/agenda/transacao';
+import { agendar, editarSerie, remarcar } from '../../src/agenda/operacoes';
+import type { Atendimento } from '../../src/dominio/agenda';
 import { manaus } from '../../src/dominio/horario';
 import { definirAtivo, lerPrivado, registrar, salvar, type Contexto } from '../../src/dados/repositorio';
 import { schemaFuncionario } from '../../src/schemas/funcionario';
@@ -63,7 +65,10 @@ beforeEach(async () => {
     await setDoc(doc(db, 'servicos/s1'), { ...carimbo, nome: 'Terapia ABA' });
     await setDoc(doc(db, 'espacos/sala1'), { ...carimbo, nome: 'Sala 1', capacidade: 1 });
     await setDoc(doc(db, 'espacos/patio'), { ...carimbo, nome: 'Pátio', capacidade: 2 });
-    await setDoc(doc(db, 'funcionarios/f1'), { ...carimbo, nome: 'Ana Teste', vinculo: 'FUNCIONARIO' });
+    const quarta = [{ dia: '3', inicio: '08:00', fim: '18:00' }];
+    await setDoc(doc(db, 'funcionarios/f1'), { ...carimbo, nome: 'Ana Teste', vinculo: 'FUNCIONARIO', disponibilidade: quarta });
+    await setDoc(doc(db, 'funcionarios/f2'), { ...carimbo, nome: 'Bia Teste', vinculo: 'FUNCIONARIO', disponibilidade: quarta });
+    await setDoc(doc(db, 'funcionarios/f3'), { ...carimbo, nome: 'Caio Teste', vinculo: 'FUNCIONARIO', disponibilidade: quarta });
     await setDoc(doc(db, 'funcionarios/f1/privado/ficha'), { cpf: '00000000000' });
     await setDoc(doc(db, 'pacientes/p0'), { ...carimbo, nome: 'Paciente Semente' });
   });
@@ -226,46 +231,102 @@ describe('auditoria obrigatória', () => {
 });
 
 describe('agenda: conflito e concorrência', () => {
-  const base = (over: Partial<NovoAtendimento> = {}): NovoAtendimento => ({
-    pacienteId: 'p1', pacienteNome: 'João Fictício',
-    terapeutaId: 'f1', terapeutaNome: 'Ana Teste',
-    servicoId: 's1', espacoId: 'patio',
-    inicio: manaus(2027, 3, 10, 14), fim: manaus(2027, 3, 10, 15),
-    ...over,
+  // 10/03/2027 é quarta-feira; os terapeutas da semente atendem quarta das 08:00 às 18:00.
+  const at = (over: Partial<Atendimento> = {}): Atendimento => ({
+    id: novoAtendimentoId(fs('u-sec')),
+    pacienteId: 'p1', pacienteNome: 'João Fictício', servicoId: 's1', servicoNome: 'Terapia ABA', cor: '#7a9e7e',
+    terapeutaId: 'f1', terapeutaNome: 'Ana Teste', espacoId: 'patio', espacoNome: 'Pátio', status: 'AGENDADO',
+    inicio: manaus(2027, 3, 10, 14), fim: manaus(2027, 3, 10, 15), ...over,
   });
+  const criar = (uid: string, a: Atendimento) => aplicar(ctx(uid), [{ antes: null, depois: a }]);
+  const ler = async (id: string) => ({ ...(await getDoc(doc(fs('u-admin'), 'atendimentos', id))).data(), id }) as Atendimento;
 
   it('duas reservas simultâneas do mesmo terapeuta: uma passa, outra é recusada', async () => {
     const r = await Promise.allSettled([
-      reservar(fs('u-admin'), 'u-admin', base({ pacienteId: 'p1' })),
-      reservar(fs('u-sec'), 'u-sec', base({ pacienteId: 'p2', pacienteNome: 'Maria Fictícia' })),
+      criar('u-admin', at({ pacienteId: 'p1' })),
+      criar('u-sec', at({ pacienteId: 'p2', pacienteNome: 'Maria Fictícia' })),
     ]);
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     const falha = r.find((x) => x.status === 'rejected') as PromiseRejectedResult;
     expect(falha.reason).toBeInstanceOf(ConflitoAgenda);
-    expect(String(falha.reason.message)).toContain('Ana Teste já tem atendimento das 14:00 às 15:00');
+    expect(String(falha.reason.message)).toMatch(/Ana Teste já atende (João|Maria) Fictíci[oa] das 14:00 às 15:00/);
   });
 
-  it('horário encostado (15:00) não conflita', async () => {
-    const db = fs('u-sec');
-    await reservar(db, 'u-sec', base());
-    await expect(
-      reservar(db, 'u-sec', base({ inicio: manaus(2027, 3, 10, 15), fim: manaus(2027, 3, 10, 16) })),
-    ).resolves.toBeTruthy();
+  it('horário encostado (15:00) não conflita; grava auditoria', async () => {
+    await criar('u-sec', at());
+    await assertSucceeds(criar('u-sec', at({ inicio: manaus(2027, 3, 10, 15), fim: manaus(2027, 3, 10, 16) })));
+    const aud = (await getDocs(collection(fs('u-admin'), 'auditoria'))).docs.map((d) => d.data());
+    expect(aud.filter((x) => x.colecao === 'atendimentos' && x.acao === 'CRIAR')).toHaveLength(2);
   });
 
   it('espaço com capacidade 2 aceita 2 e recusa o 3º', async () => {
-    const db = fs('u-sec');
-    await reservar(db, 'u-sec', base({ terapeutaId: 't1', pacienteId: 'p1' }));
-    await reservar(db, 'u-sec', base({ terapeutaId: 't2', pacienteId: 'p2' }));
-    await expect(reservar(db, 'u-sec', base({ terapeutaId: 't3', pacienteId: 'p3' }))).rejects.toThrow(
-      'O espaço está lotado',
-    );
+    await criar('u-sec', at({ terapeutaId: 'f1', pacienteId: 'p1' }));
+    await criar('u-sec', at({ terapeutaId: 'f2', terapeutaNome: 'Bia Teste', pacienteId: 'p2' }));
+    await expect(criar('u-sec', at({ terapeutaId: 'f3', terapeutaNome: 'Caio Teste', pacienteId: 'p3' })))
+      .rejects.toThrow('Pátio está lotado das 14:00 às 14:15');
   });
 
-  it('as rules barram trava duplicada mesmo burlando a tela', async () => {
-    const db = fs('u-sec');
-    const id = await reservar(db, 'u-sec', base());
-    const casa = manaus(2027, 3, 10, 14) / (15 * 60_000);
-    await assertFails(setDoc(doc(db, `travas/terapeuta_f1_${casa}`), { atendimentoId: id }));
+  it('fora da disponibilidade: SECRETARIA não agenda; ADMIN só com justificativa', async () => {
+    const quinta = { inicio: manaus(2027, 3, 11, 14), fim: manaus(2027, 3, 11, 15) };
+    await expect(criar('u-sec', at(quinta))).rejects.toThrow('não está disponível');
+    await expect(criar('u-sec', at({ ...quinta, forcado: { justificativa: 'Reposição combinada' } }))).rejects.toThrow();
+    await assertSucceeds(criar('u-admin', at({ ...quinta, forcado: { justificativa: 'Reposição combinada' } })));
+  });
+
+  it('cancelar libera o horário; desfazer volta a ocupar', async () => {
+    const a = at();
+    await criar('u-sec', a);
+    await aplicar(ctx('u-sec'), [{ antes: await ler(a.id), depois: { ...(await ler(a.id)), status: 'CANCELADO' } }]);
+    const b = at({ pacienteId: 'p2', pacienteNome: 'Maria Fictícia' });
+    await assertSucceeds(criar('u-sec', b));
+    // Desfazer o cancelamento agora conflita com Maria.
+    await expect(aplicar(ctx('u-sec'), [{ antes: await ler(a.id), depois: { ...(await ler(a.id)), status: 'AGENDADO' } }]))
+      .rejects.toThrow('Ana Teste já atende Maria Fictícia');
+  });
+
+  it('remarcar no mesmo horário com outro espaço troca as travas na mesma transação', async () => {
+    const a = at();
+    await criar('u-sec', a);
+    const id = await remarcar(ctx('u-sec'), await ler(a.id), { inicio: a.inicio, fim: a.fim, espacoId: 'sala1', espacoNome: 'Sala 1' });
+    expect((await ler(a.id)).status).toBe('REMARCADO');
+    expect((await ler(id)).remarcadoDe).toBe(a.id);
+    const travas = (await getDocs(collection(fs('u-admin'), 'travas'))).docs.map((d) => d.data());
+    expect(travas.filter((t) => t.atendimentoId === id)).toHaveLength(12);
+    expect(travas.filter((t) => t.atendimentoId === a.id)).toHaveLength(0);
+  });
+
+  it('as rules barram atendimento sem trava e trava de outro dono', async () => {
+    const c = ctx('u-sec');
+    const a = at();
+    await criar('u-sec', a);
+    const casa = manaus(2027, 3, 10, 14) / 900_000;
+    await assertFails(setDoc(doc(c.db, `travas/terapeuta_f1_${casa}`),
+      { tipo: 'terapeuta', recursoId: 'f1', casa, vaga: 0, atendimentoId: 'outro' }));
+    await assertFails(deleteDoc(doc(c.db, `travas/terapeuta_f1_${casa}`)));
+    // Atendimento gravado direto, com auditoria mas sem travas.
+    const lote = writeBatch(c.db);
+    const aud = doc(collection(c.db, 'auditoria'));
+    lote.set(aud, { acao: 'CRIAR', colecao: 'atendimentos', docId: 'z1', resumo: '', mudancas: [],
+      autor: 'u-sec', autorEmail: 'sec@teste.test', em: serverTimestamp() });
+    lote.set(doc(c.db, 'atendimentos/z1'), { ...at({ pacienteId: 'p9', terapeutaId: 'f9', inicio: manaus(2027, 3, 10, 9), fim: manaus(2027, 3, 10, 10) }),
+      id: null, ativo: true, criadoPor: 'u-sec', criadoEm: serverTimestamp(), atualizadoPor: 'u-sec', atualizadoEm: serverTimestamp(), ultimaAuditoria: aud.id });
+    await assertFails(lote.commit());
+  });
+
+  it('série semanal: pula a data em conflito e cria as outras; editar "daqui em diante" troca o horário', async () => {
+    const c = ctx('u-sec');
+    const ocupado = at({ pacienteId: 'p2', pacienteNome: 'Maria Fictícia', inicio: manaus(2027, 3, 17, 14), fim: manaus(2027, 3, 17, 15) });
+    await criar('u-sec', ocupado);
+    const { id: _id, inicio: _i, fim: _f, status: _s, ...base } = at();
+    const r = await agendar(c, base, 'SEMANAL', '2027-03-10', '2027-03-31', '14:00', '15:00', new Set());
+    expect(r.criados).toBe(3);
+    expect(r.falhas.map((f) => f.data)).toEqual(['2027-03-17']);
+
+    const r2 = await editarSerie(c, r.serieId!, 'PROXIMOS', '2027-03-24',
+      { base, horaInicio: '16:00', horaFim: '17:00', dataFim: '2027-03-31' }, new Set());
+    expect(r2.criados).toBe(2);
+    const todos = (await getDocs(collection(fs('u-admin'), 'atendimentos'))).docs.map((d) => d.data() as Atendimento)
+      .filter((a) => a.pacienteId === 'p1' && a.ativo !== false).map((a) => new Date(a.inicio).toISOString());
+    expect(todos.sort()).toEqual(['2027-03-10T18:00:00.000Z', '2027-03-24T20:00:00.000Z', '2027-03-31T20:00:00.000Z']);
   });
 });

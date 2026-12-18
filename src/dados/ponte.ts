@@ -22,5 +22,12 @@ async function chamar<T>(acao: string, dados: Record<string, unknown> = {}): Pro
 export const enviarArquivo = (caminho: string, nome: string, mime: string, base64: string) =>
   chamar<Arquivo & { dono: string }>('upload', { caminho, nome, mime, base64 });
 
+/** Espelha um atendimento ou uma série no Google Agenda. */
+export const enviarSincronizacao = (alvo: { serieId?: string; atendimentoId?: string }) =>
+  chamar<{ eventoId: string | null }>('sincronizar', alvo);
+
+/** Tenta de novo tudo o que ficou PENDENTE ou com ERRO. */
+export const sincronizarPendentes = () => chamar<{ ok: number; erro: number }>('pendentes');
+
 /** Baixa o conteúdo de um arquivo do sistema. */
 export const lerArquivo = (fileId: string) => chamar<{ nome: string; mime: string; base64: string }>('ler', { fileId });

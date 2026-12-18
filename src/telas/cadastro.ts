@@ -9,6 +9,7 @@ import { aviso, caixaErro, mensagemDeErro } from '../ui/erros';
 import { formulario } from '../ui/formulario';
 import { prepararArquivo, reduzirFoto, urlDeBase64 } from '../ui/imagem';
 import type { App, Tela } from '../ui/shell';
+import { definirRascunho } from './agendamento';
 
 /** Quem pode gravar neste cadastro. */
 export const podeEscrever = (s: Schema, app: App) => app.usuario.perfil === 'ADMIN' || s.escrita === 'EQUIPE';
@@ -90,6 +91,13 @@ export function telaEdicao(s: Schema, rota: string): Tela {
 
     const montar = (atual: Dados | null, privadoExiste: boolean) => {
       const extras: HTMLElement[] = [];
+      if (s.colecao === 'pacientes' && publico) {
+        extras.push(h('a', { class: 'botao secundario', href: `#/resumo/${publico.id}`, text: 'Resumo semanal' }));
+        extras.push(h('button', { class: 'botao secundario', type: 'button', text: 'Agendar', on: { click: () => {
+          definirRascunho({ pacienteId: publico.id });
+          app.ir('agenda/novo');
+        } } }));
+      }
       // Ninguém inativa o próprio usuário (as Rules também barram).
       const euMesmo = s.colecao === 'usuarios' && publico?.id === app.usuario.email;
       if (publico && escreve && !euMesmo) {

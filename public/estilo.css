@@ -108,6 +108,34 @@ legend { color: var(--salvia-700); font-weight: 700; padding: 0 6px; }
 .botao-link { background: none; border: 0; color: var(--salvia-700); text-decoration: underline; cursor: pointer; font: inherit; padding: 4px; }
 .arquivo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* Agenda */
+.atendimento { border-left: 6px solid var(--salvia-300); }
+.link-atendimento { display: flex; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+.link-atendimento:hover strong { text-decoration: underline; }
+.esmaecido { opacity: 0.5; }
+.esmaecido strong { text-decoration: line-through; }
+.atendimento .acoes { margin-top: 8px; }
+.dia h2 { margin-bottom: 4px; }
+.bloqueio { background: #fff6dd; color: #6b5413; border-radius: var(--raio-p); padding: 6px 12px; margin: 4px 0; }
+.semana { display: grid; gap: 12px; }
+@media (min-width: 1100px) { .semana { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } .semana .cartao { font-size: 0.9rem; } }
+.indicador .livre { color: var(--salvia-700); font-weight: 700; }
+.indicador .problemas { color: var(--erro); padding-left: 18px; margin: 0 0 8px; }
+.caixa-conflitos { background: #fff6dd; border-radius: var(--raio); padding: 12px 16px; display: grid; gap: 8px; }
+.caixa-conflitos ul { margin: 0; padding-left: 18px; }
+.detalhe p { margin: 4px 0; }
+.resumo { display: grid; gap: 8px; }
+.resumo h3 { margin: 8px 0 4px; color: var(--salvia-700); }
+.lista-resumo { margin: 0; padding-left: 18px; }
+.so-imprimir { display: none; }
+@media print {
+  .menu, .topo .botao-icone, .status-conexao, .nao-imprimir, .aviso { display: none !important; }
+  .so-imprimir { display: block; }
+  body { background: #fff; }
+  .shell { display: block; }
+  .pagina { padding: 0; max-width: none; }
+}
+
 /* Erros e avisos */
 .caixa-erro { background: var(--erro-fundo); color: var(--erro); border-radius: var(--raio); padding: 12px 16px; display: grid; gap: 8px; justify-items: start; }
 .caixa-erro p { margin: 0; }

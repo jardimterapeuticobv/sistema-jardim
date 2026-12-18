@@ -1,6 +1,23 @@
 # Changelog
 
-## [Não publicado] — Fase 2 (cadastros)
+## [Não publicado] — Fase 3 (agenda)
+
+### Adicionado
+- Agenda do dia e da semana, de todos, por terapeuta ou por espaço; cores do serviço; cancelados e remarcados esmaecidos; bloqueios aparecem no dia.
+- Novo agendamento na ordem paciente → serviço → terapeuta (só quem atende o serviço, com "livre/ocupado/fora da disponibilidade") → espaço → data, hora e recorrência. Mostra na hora se o horário está livre e sugere os 3 horários livres mais próximos.
+- Serviço fora do cadastro do paciente: pergunta e acrescenta.
+- Séries semanais e quinzenais (até 12 meses): confere todas as datas antes de gravar; com conflito, oferece pular as datas ou voltar e ajustar.
+- Alterar só este, este e os próximos, ou toda a série; encerrar série daqui em diante.
+- Status (agendado, presente, falta, falta justificada, cancelado, remarcado) com desfazer; só agendado e presente ocupam horário. Remarcar cria um novo atendimento ligado ao original.
+- ADMIN pode agendar fora da disponibilidade com justificativa (fica no registro e na auditoria). Conflito de horário nunca é liberado.
+- Início vira o quadro do dia: confirmar presença ou falta direto do cartão.
+- Resumo semanal do paciente (versão para a família e para imprimir) com os serviços em andamento.
+- Espelho no Google Agenda: um evento recorrente por série (título "Serviço – Paciente", local = espaço, convite ao terapeuta e, se marcado, aos responsáveis); exceções para cancelados e movidos; situação Pendente/OK/Erro com "sincronizar de novo"; pendentes tentados a cada 30 min.
+
+### Segurança
+- Travas por recurso e por casa de 15 min; espaço com vagas numeradas até a capacidade. As Rules só aceitam trava cujo atendimento ocupa aquela casa, e atendimento que ocupa horário precisa vir com as travas e com a auditoria no mesmo lote.
+
+## Fase 2 (cadastros) — aprovada em 17/12/2026
 
 ### Adicionado
 - Cadastros de especialidades, serviços, espaços, funcionários e pacientes, todos gerados pelo schema.

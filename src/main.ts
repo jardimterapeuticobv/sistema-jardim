@@ -8,6 +8,10 @@ import { auth, db } from './dados/firebase';
 import * as store from './dados/store';
 import type { Perfil, Usuario } from './dominio/perfis';
 import { schemaUsuario } from './schemas/usuario';
+import { definirSincronizador } from './agenda/operacoes';
+import { enviarSincronizacao } from './dados/ponte';
+import { telaAgenda } from './telas/agenda';
+import { telaResumo } from './telas/resumo';
 import { telaAuditoria } from './telas/auditoria';
 import { emBreve, telaConfig, telaInicio, telaMais } from './telas/basicas';
 import { telaCadastro } from './telas/cadastro';
@@ -23,7 +27,8 @@ let fecharShell: (() => void) | undefined;
 
 const TELAS: Record<string, Tela> = {
   inicio: telaInicio,
-  agenda: emBreve('Agenda', 'Fase 3'),
+  agenda: telaAgenda,
+  resumo: telaResumo,
   pacientes: telaCadastro(schemaPaciente, 'pacientes'),
   arquivos: emBreve('Arquivos', 'Fase 5'),
   mais: telaMais,
@@ -80,6 +85,9 @@ async function entrar(u: User) {
       h('button', { class: 'botao secundario', text: 'Sair', on: { click: () => { store.parar(); signOut(auth); } } })));
   }
 }
+
+// Toda mudança na agenda pede o espelho no Google Agenda (sem travar a tela).
+definirSincronizador(enviarSincronizacao);
 
 onAuthStateChanged(auth, (u) => (u ? entrar(u) : telaLogin()));
 
