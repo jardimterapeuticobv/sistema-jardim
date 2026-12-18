@@ -31,3 +31,16 @@ export const sincronizarPendentes = () => chamar<{ ok: number; erro: number }>('
 
 /** Baixa o conteúdo de um arquivo do sistema. */
 export const lerArquivo = (fileId: string) => chamar<{ nome: string; mime: string; base64: string }>('ler', { fileId });
+
+/** Gera o PDF do orçamento (já salvo no banco) em Orcamentos/ e devolve o arquivo. Só ADMIN. */
+export const gerarPdfOrcamento = (id: string) => chamar<Arquivo>('orcamentoPdf', { id });
+
+export interface PreviaLembretes {
+  data: string; ativo: boolean; hora: string; cota: number;
+  lembretes: { email: string; responsavel: string; texto: string }[];
+}
+/** Mostra os lembretes de amanhã, sem enviar nada. Só ADMIN. */
+export const previaLembretes = () => chamar<PreviaLembretes>('previaLembretes');
+
+/** Recria as tarefas automáticas (lembretes, backup, sincronização). Só ADMIN. */
+export const reinstalarTarefas = () => chamar<string[]>('gatilhos');

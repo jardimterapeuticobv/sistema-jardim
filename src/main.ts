@@ -15,6 +15,9 @@ import { telaResumo } from './telas/resumo';
 import { telaAuditoria } from './telas/auditoria';
 import { emBreve, telaConfig, telaInicio, telaMais } from './telas/basicas';
 import { telaCadastro } from './telas/cadastro';
+import { telaFrequencia } from './telas/frequencia';
+import { telaLembretes } from './telas/lembretes';
+import { telaOrcamentos } from './telas/orcamentos';
 import { schemaEspaco, schemaEspecialidade, schemaServico } from './schemas/base';
 import { schemaFuncionario } from './schemas/funcionario';
 import { schemaPaciente } from './schemas/paciente';
@@ -39,10 +42,13 @@ const TELAS: Record<string, Tela> = {
   usuarios: telaCadastro(schemaUsuario, 'usuarios'),
   config: telaConfig,
   auditoria: telaAuditoria,
+  frequencia: telaFrequencia,
+  orcamentos: telaOrcamentos,
+  lembretes: telaLembretes,
 };
 
 // Coleções carregadas de uma vez ao entrar ("mostra e atualiza").
-const COLECOES_EQUIPE = ['config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes'];
+const COLECOES_EQUIPE = ['config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes', 'frequencias'];
 
 function telaLogin(msg?: string) {
   fecharShell?.();
@@ -75,7 +81,7 @@ async function entrar(u: User) {
       return telaLogin('Seu acesso não está liberado. Fale com a administração.');
     }
     const usuario: Usuario = { uid: u.uid, email, nome: String(perfil.nome ?? u.displayName ?? email), perfil: perfil.perfil as Perfil };
-    const colecoes = usuario.perfil === 'ADMIN' ? [...COLECOES_EQUIPE, 'usuarios'] : COLECOES_EQUIPE;
+    const colecoes = usuario.perfil === 'ADMIN' ? [...COLECOES_EQUIPE, 'usuarios', 'orcamentos'] : COLECOES_EQUIPE;
     await store.iniciar(db, colecoes);
     fecharShell = iniciarShell(raiz, usuario, { db, uid: u.uid, email }, TELAS);
   } catch (e) {

@@ -33,6 +33,7 @@ function doPost(e) {
     const acoes = {
       ping: ping_, upload: upload_, ler: ler_, evento: evento_, cota: cota_, backup: backupAgora_,
       sincronizar: sincronizar_, pendentes: pendentesAgora_, gatilhos: gatilhosAgora_,
+      previaLembretes: previaLembretes_, orcamentoPdf: orcamentoPdf_,
     };
     const fn = acoes[req.acao];
     if (!fn) throw new Error('Ação desconhecida.');
@@ -93,16 +94,11 @@ function ping_(u) {
   return { conta: Session.getEffectiveUser().getEmail(), uid: u.uid, email: u.email, perfil: u.perfil };
 }
 
-// Pastas de topo que a equipe pode usar; as demais (Backups, Orcamentos, _ADMIN) só o ADMIN.
-const PASTAS_EQUIPE = ['Pacientes', 'Funcionarios'];
-const PASTAS_ADMIN = ['_ADMIN', 'Backups', 'Orcamentos'];
 const TIPOS_ACEITOS = ['image/jpeg', 'image/png', 'application/pdf'];
 const LIMITE_BYTES = 10 * 1024 * 1024;
 
 function exigirPasta_(u, partes) {
-  const restrita = partes.some(function (p) { return PASTAS_ADMIN.indexOf(p) >= 0; });
-  if (restrita && u.perfil !== 'ADMIN') throw new Error('Somente a administração pode usar esta pasta.');
-  if (!restrita && PASTAS_EQUIPE.indexOf(partes[0]) < 0) throw new Error('Pasta não permitida.');
+  if (!pastaPermitida_(u.perfil, partes)) throw new Error('Seu perfil não pode usar esta pasta.');
 }
 
 /** Cria (sob demanda) a pasta pelo caminho e grava o arquivo. Retorna fileId e dono. */
@@ -122,7 +118,7 @@ function ler_(u, req) {
   const f = DriveApp.getFileById(req.fileId);
   const caminho = caminhoDoArquivo_(f);
   if (!caminho) throw new Error('Arquivo fora da pasta do sistema.');
-  if (u.perfil !== 'ADMIN' && caminho.some(function (p) { return PASTAS_ADMIN.indexOf(p) >= 0; }))
+  if (!pastaPermitida_(u.perfil, caminho))
     throw new Error('Somente a administração pode abrir este arquivo.');
   if (f.getSize() > LIMITE_BYTES) throw new Error('Arquivo grande demais para abrir aqui.');
   const blob = f.getBlob();
@@ -385,13 +381,17 @@ function gatilhosAgora_(u) {
 
 /** Documentos de uma coleção com campo == valor (texto). */
 function consultar_(colecao, campo, valor) {
+  return consultarFiltro_(colecao, { fieldFilter: { field: { fieldPath: campo }, op: 'EQUAL', value: { stringValue: valor } } });
+}
+
+function consultarFiltro_(colecao, filtro) {
   const url = 'https://firestore.googleapis.com/v1/projects/' + P.getProperty('FIREBASE_PROJECT_ID') +
     '/databases/(default)/documents:runQuery';
   const r = UrlFetchApp.fetch(url, {
     method: 'post', contentType: 'application/json', headers: cabecalhos_(), muteHttpExceptions: true,
     payload: JSON.stringify({ structuredQuery: {
       from: [{ collectionId: colecao }],
-      where: { fieldFilter: { field: { fieldPath: campo }, op: 'EQUAL', value: { stringValue: valor } } },
+      where: filtro,
     } }),
   });
   if (r.getResponseCode() !== 200) throw new Error('Falha ao consultar o banco (' + r.getResponseCode() + ').');
@@ -423,6 +423,48 @@ function marcar_(alvos, status, erro) {
   }
 }
 
+/** Documento como objeto comum; null se não existir. */
+function lerDoc_(caminho) {
+  const d = firestoreGet_(caminho);
+  return d ? deFirestore_(d.fields) : null;
+}
+
+/** Objeto comum → campos do Firestore REST (texto, número inteiro, booleano, data e listas de texto). */
+function paraFirestore_(o) {
+  const conv = function (v) {
+    if (v === null || v === undefined) return { nullValue: null };
+    if (v instanceof Date) return { timestampValue: v.toISOString() };
+    if (Array.isArray(v)) return { arrayValue: { values: v.map(conv) } };
+    if (typeof v === 'boolean') return { booleanValue: v };
+    if (typeof v === 'number') return { integerValue: String(v) };
+    return { stringValue: String(v) };
+  };
+  const f = {};
+  Object.keys(o).forEach(function (k) { f[k] = conv(o[k]); });
+  return { fields: f };
+}
+
+/** Cria o documento; devolve false se já existia (garantia contra lembrete duplicado). */
+function criarDoc_(colecao, id, dados) {
+  const r = UrlFetchApp.fetch(firestoreUrl_(colecao) + '?documentId=' + encodeURIComponent(id), {
+    method: 'post', contentType: 'application/json', headers: cabecalhos_(), muteHttpExceptions: true,
+    payload: JSON.stringify(paraFirestore_(dados)),
+  });
+  if (r.getResponseCode() === 409) return false;
+  if (r.getResponseCode() !== 200) throw new Error('Falha ao gravar no banco (' + r.getResponseCode() + ').');
+  return true;
+}
+
+/** Grava só os campos informados (cria o documento se não existir). */
+function gravarDoc_(caminho, dados) {
+  const mascara = Object.keys(dados).map(function (k) { return 'updateMask.fieldPaths=' + k; }).join('&');
+  const r = UrlFetchApp.fetch(firestoreUrl_(caminho) + '?' + mascara, {
+    method: 'patch', contentType: 'application/json', headers: cabecalhos_(), muteHttpExceptions: true,
+    payload: JSON.stringify(paraFirestore_(dados)),
+  });
+  if (r.getResponseCode() !== 200) throw new Error('Falha ao gravar no banco (' + r.getResponseCode() + ').');
+}
+
 /** Converte campos do Firestore REST em objeto comum. */
 function deFirestore_(fields) {
   const o = {};
@@ -443,16 +485,116 @@ function valor_(v) {
 
 // ---------------- Tarefas agendadas ----------------
 
-/** Lembrete diário (gatilho por horário). No spike só registra a cota e manda 1 e-mail à própria clínica. */
+/** Monta os lembretes de amanhã (sem enviar). */
+function prepararLembretes_() {
+  const config = lerDoc_('config/clinica') || {};
+  const amanha = Utilities.formatDate(new Date(Date.now() + 86400000), FUSO, 'yyyy-MM-dd');
+  const inicio = instante_(amanha, '00:00').getTime();
+  const limite = function (op, ms) { return { fieldFilter: { field: { fieldPath: 'inicio' }, op: op, value: { integerValue: String(ms) } } }; };
+  const atendimentos = consultarFiltro_('atendimentos', { compositeFilter: { op: 'AND', filters: [
+    limite('GREATER_THAN_OR_EQUAL', inicio), limite('LESS_THAN', inicio + 86400000)] } })
+    .map(function (d) { return deFirestore_(d.fields); });
+  const pacientes = {};
+  atendimentos.forEach(function (a) {
+    if (!pacientes[a.pacienteId]) pacientes[a.pacienteId] = lerDoc_('pacientes/' + a.pacienteId) || { ativo: false };
+  });
+  const hora = function (ms) { return Utilities.formatDate(new Date(ms), FUSO, 'HH:mm'); };
+  const lembretes = agruparLembretes_(atendimentos, pacientes);
+  lembretes.forEach(function (l) { l.texto = textoLembrete_(config.lembreteTexto, l, dataBr_(amanha), config.nome || 'Clínica', hora); });
+  return { config: config, amanha: amanha, lembretes: lembretes };
+}
+
+/** O que sairia para amanhã, sem enviar (tela Lembretes). */
+function previaLembretes_(u) {
+  if (u.perfil !== 'ADMIN') throw new Error('Somente ADMIN.');
+  const p = prepararLembretes_();
+  return {
+    data: p.amanha, ativo: p.config.lembreteAtivo === true, hora: p.config.lembreteHora || '18:00', cota: MailApp.getRemainingDailyQuota(),
+    lembretes: p.lembretes.map(function (l) { return { email: l.email, responsavel: l.responsavel, texto: l.texto }; }),
+  };
+}
+
+/**
+ * Lembretes de amanhã (gatilho a cada 15 min). Só envia depois do horário configurado.
+ * Nunca duplica: antes de cada e-mail cria lembretes/{data}_{e-mail embaralhado}; se já existe, pula.
+ * Se parar no meio, o registro fica "ENVIANDO" e não é repetido (aparece como falha).
+ * Sem cota: não registra aquele e-mail, tenta de novo até o fim do dia e avisa o ADMIN.
+ */
 function lembreteDiario() {
-  const restante = MailApp.getRemainingDailyQuota();
-  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), '[spike] Lembrete diário', 'Cota restante: ' + restante);
-  console.log('lembrete ok, cota restante ' + restante);
+  const trava = LockService.getScriptLock();
+  if (!trava.tryLock(1000)) return null;
+  try {
+    const agora = Utilities.formatDate(new Date(), FUSO, 'HH:mm');
+    if (!horaDoLembrete_(lerDoc_('config/clinica'), agora)) return null;
+    const amanha = Utilities.formatDate(new Date(Date.now() + 86400000), FUSO, 'yyyy-MM-dd');
+    const anterior = lerDoc_('lembretes/resumo_' + amanha);
+    if (anterior && anterior.concluido) return null;
+    return enviarLembretes_(prepararLembretes_(), !!anterior);
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+function enviarLembretes_(p, jaAvisou) {
+  const clinica = p.config.nome || 'Clínica';
+  let enviados = 0, falhas = 0;
+  const semCota = [];
+  p.lembretes.forEach(function (l) {
+    const id = p.amanha + '_' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, l.email)
+      .slice(0, 12).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+    const antes = lerDoc_('lembretes/' + id);
+    if (antes) { if (antes.status === 'ENVIADO') enviados++; else falhas++; return; }
+    if (MailApp.getRemainingDailyQuota() <= 1) { semCota.push(l.responsavel); return; } // o último fica para avisar o ADMIN
+    if (!criarDoc_('lembretes', id, { tipo: 'EMAIL', data: p.amanha, email: l.email, responsavel: l.responsavel, status: 'ENVIANDO', em: new Date() })) return;
+    let status = 'ENVIADO', erro = '';
+    try {
+      const opcoes = { to: l.email, subject: 'Lembrete: atendimentos de ' + dataBr_(p.amanha) + ' – ' + clinica, body: l.texto, name: clinica };
+      if (p.config.email) opcoes.replyTo = p.config.email;
+      MailApp.sendEmail(opcoes);
+      enviados++;
+    } catch (e) {
+      status = 'ERRO'; erro = String(e.message || e).slice(0, 200); falhas++;
+    }
+    gravarDoc_('lembretes/' + id, { status: status, erro: erro });
+  });
+  const resumo = { tipo: 'RESUMO', data: p.amanha, enviados: enviados, falhas: falhas, semCota: semCota, concluido: semCota.length === 0, em: new Date() };
+  gravarDoc_('lembretes/resumo_' + p.amanha, resumo);
+  if (semCota.length && !jaAvisou && MailApp.getRemainingDailyQuota() > 0) {
+    MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Lembretes: a cota de e-mails acabou',
+      'Ficaram sem lembrete para ' + dataBr_(p.amanha) + ':\n\n' + semCota.join('\n') + '\n\nO sistema tenta de novo até o fim do dia.');
+  }
+  console.log(JSON.stringify(resumo));
+  return resumo;
+}
+
+/** PDF do orçamento (já salvo no banco), gravado em Orcamentos/. */
+function orcamentoPdf_(u, req) {
+  if (u.perfil !== 'ADMIN') throw new Error('Somente ADMIN.');
+  const id = String(req.id || '');
+  if (!/^ORC-\d{4}-\d{3,}$/.test(id)) throw new Error('Orçamento inválido.');
+  const o = lerDoc_('orcamentos/' + id);
+  if (!o) throw new Error('Orçamento não encontrado.');
+  const c = lerDoc_('config/clinica') || {};
+  if (c.logo && c.logo.fileId) {
+    const b = DriveApp.getFileById(c.logo.fileId).getBlob();
+    c.logoUri = 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
+  }
+  const paciente = o.paciente ? lerDoc_('pacientes/' + o.paciente) : null;
+  const servicos = {};
+  (o.itens || []).forEach(function (i) {
+    if (i.servico && !servicos[i.servico]) servicos[i.servico] = (lerDoc_('servicos/' + i.servico) || {}).nome || '';
+  });
+  const hoje = Utilities.formatDate(new Date(), FUSO, 'yyyy-MM-dd');
+  const html = htmlOrcamento_(o, c, paciente ? paciente.nome : o.interessado, servicos, hoje);
+  const pdf = Utilities.newBlob(html, 'text/html', id + '.html').getAs('application/pdf').setName(id + '.pdf');
+  const f = pastaPorCaminho_('Orcamentos').createFile(pdf);
+  return { fileId: f.getId(), nome: f.getName(), mime: 'application/pdf' };
 }
 
 /** Backup semanal: exporta coleções em JSON para Backups/ e guarda só as 8 últimas cópias. */
 function backupSemanal() {
-  const colecoes = ['usuarios', 'config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes', 'atendimentos', 'series'];
+  const colecoes = ['usuarios', 'config', 'especialidades', 'servicos', 'espacos', 'funcionarios', 'pacientes', 'atendimentos', 'series',
+    'frequencias', 'orcamentos', 'lembretes'];
   const dump = {};
   colecoes.forEach(function (c) { dump[c] = listarTudo_(c); });
   // Fichas privadas dos funcionários (subcoleção).
@@ -498,7 +640,8 @@ function listarTudo_(colecao) {
 /** Rodar uma vez, à mão, para criar os gatilhos. */
 function instalarGatilhos() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('lembreteDiario').timeBased().atHour(18).everyDays(1).inTimezone(FUSO).create();
+  // A cada 15 min: a função só envia depois do horário configurado e uma vez por dia.
+  ScriptApp.newTrigger('lembreteDiario').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('backupSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(FUSO).create();
   ScriptApp.newTrigger('sincronizarPendentes').timeBased().everyMinutes(30).create();
 }

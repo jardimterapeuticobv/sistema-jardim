@@ -19,6 +19,8 @@ export const schemaFuncionario: Schema = {
   titulo: 'Funcionário',
   tituloPlural: 'Funcionários',
   rotulo: (d) => String(d.nome ?? ''),
+  // A equipe vê só dia e mês (aviso de aniversário na Início); o ano fica na ficha privada.
+  derivados: (d) => ({ aniversario: typeof d.nascimento === 'string' ? d.nascimento.slice(5) : null }),
   pastaDrive: (d, id) => `Funcionarios/${nomePasta(d.nome, id)}`,
   campos: [
     // Visíveis à equipe
@@ -30,7 +32,8 @@ export const schemaFuncionario: Schema = {
     // Só ADMIN
     { nome: 'cpf', rotulo: 'CPF', tipo: 'cpf', privado: true, sensivel: true, grupo: 'Dados pessoais (só administração)' },
     { nome: 'rg', rotulo: 'RG', tipo: 'texto', privado: true, sensivel: true, grupo: 'Dados pessoais (só administração)' },
-    { nome: 'nascimento', rotulo: 'Nascimento', tipo: 'data', privado: true, grupo: 'Dados pessoais (só administração)' },
+    { nome: 'nascimento', rotulo: 'Nascimento', tipo: 'data', privado: true, grupo: 'Dados pessoais (só administração)',
+      ajuda: 'O dia e o mês aparecem para a equipe no aviso de aniversário.' },
     { nome: 'funcao', rotulo: 'Função', tipo: 'texto', privado: true, grupo: 'Dados pessoais (só administração)' },
     { nome: 'registroProfissional', rotulo: 'Registro profissional', tipo: 'texto', privado: true, grupo: 'Dados pessoais (só administração)' },
     { nome: 'email', rotulo: 'E-mail Google', tipo: 'email', privado: true, grupo: 'Dados pessoais (só administração)',

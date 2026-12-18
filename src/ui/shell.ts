@@ -28,7 +28,7 @@ const MENU = [
 ] as const;
 
 // Telas que pertencem a "Mais" no menu.
-const DO_MAIS = ['usuarios', 'config', 'auditoria', 'funcionarios', 'servicos', 'especialidades', 'espacos'];
+const DO_MAIS = ['usuarios', 'config', 'auditoria', 'funcionarios', 'servicos', 'especialidades', 'espacos', 'frequencia', 'orcamentos', 'lembretes'];
 
 export function iniciarShell(raiz: HTMLElement, usuario: Usuario, ctx: Contexto, telas: Record<string, Tela>): () => void {
   const titulo = h('h1', { class: 'titulo' });

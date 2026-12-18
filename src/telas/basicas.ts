@@ -16,6 +16,8 @@ import { h } from '../ui/dom';
 import { aviso, caixaErro, mensagemDeErro } from '../ui/erros';
 import { criarIniciais } from './iniciais';
 import { formulario } from '../ui/formulario';
+import { abrirArquivo, enviarCampo } from './arquivo';
+import { avisosDaInicio } from './avisos';
 import type { Tela } from '../ui/shell';
 
 /** Quadro do dia: confirmar presença ou falta direto daqui, com "desfazer". */
@@ -25,6 +27,7 @@ export const telaInicio: Tela = (area, app) => {
   const resumo = h('p', { class: 'discreto' });
   area.append(
     h('p', { class: 'discreto', text: `Olá, ${app.usuario.nome.split(' ')[0]} · ${rotuloPerfil(app.usuario.perfil)}` }),
+    avisosDaInicio(app),
     h('div', { class: 'barra' }, h('h2', { text: 'Atendimentos de hoje' }),
       h('a', { class: 'botao secundario', href: '#/agenda', text: 'Abrir agenda' })),
     resumo,
@@ -73,8 +76,12 @@ export const telaMais: Tela = (area, app) => {
       item('especialidades', 'Especialidades', 'ABA, Psicologia…'),
       item('espacos', 'Espaços', 'Salas e capacidade'),
     ),
+    h('h2', { text: 'Equipe' }),
+    h('div', { class: 'cartoes' }, item('frequencia', 'Frequência', 'Folhas escaneadas por funcionário e mês')),
     admin ? h('h2', { text: 'Administração' }) : null,
     h('div', { class: 'cartoes' },
+      admin ? item('orcamentos', 'Orçamentos', 'Propostas para as famílias') : null,
+      admin ? item('lembretes', 'Lembretes', 'E-mails de amanhã e histórico') : null,
       admin ? item('usuarios', 'Usuários', 'Quem acessa o sistema e com qual perfil') : null,
       admin ? item('config', 'Configurações', 'Dados da clínica e lembretes') : null,
       admin ? item('auditoria', 'Auditoria', 'Quem fez o quê e quando') : null,
@@ -98,6 +105,8 @@ export const telaConfig: Tela = (area, app) => {
   const atual = store.obter('config', 'clinica') ?? null;
   area.append(formulario(schemaClinica, atual ?? { lembreteAtivo: true, lembreteHora: '18:00' }, {
     criando: !atual,
+    enviar: (c, arquivo, registro) => enviarCampo(app, schemaClinica, 'clinica', c, arquivo, registro),
+    abrir: (a) => abrirArquivo(app, 'config', 'clinica', a),
     aoSalvar: async (dados) => {
       await salvar(app.ctx, schemaClinica, atual ? 'clinica' : null, dados, atual);
       aviso('Salvo.');

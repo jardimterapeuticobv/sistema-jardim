@@ -73,6 +73,8 @@ export interface Schema {
   escrita?: 'ADMIN' | 'EQUIPE';
   /** Regras que envolvem vários campos. Devolve { caminho: mensagem }. */
   regras?: (d: Dados, ctx: ContextoValidacao) => Erros;
+  /** Campos públicos calculados ao salvar (ex.: dia e mês do aniversário, vindos da ficha privada). */
+  derivados?: (d: Dados) => Dados;
   /** Pasta do registro no Drive, a partir da raiz (ex.: "Pacientes/Ana - ab12cd"). */
   pastaDrive?: (d: Dados, id: string) => string;
 }

@@ -14,6 +14,7 @@ const ACOES: Record<string, string> = {
 const COLECOES: Record<string, string> = {
   usuarios: 'Usuários', config: 'Configurações', especialidades: 'Especialidades', servicos: 'Serviços',
   espacos: 'Espaços', funcionarios: 'Funcionários', pacientes: 'Pacientes', atendimentos: 'Atendimentos',
+  series: 'Séries', frequencias: 'Frequência', orcamentos: 'Orçamentos',
 };
 
 /** Valor legível: usa o schema da coleção quando existe (Sim/Não, rótulo da opção, data…). */

@@ -8,7 +8,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc, writeBatch, type Firestore,
+  collection, deleteField, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc, writeBatch, type Firestore,
 } from 'firebase/firestore';
 import { aplicar, ConflitoAgenda, novoAtendimentoId } from '../../src/agenda/transacao';
 import { agendar, editarSerie, remarcar } from '../../src/agenda/operacoes';
@@ -17,6 +17,9 @@ import { manaus } from '../../src/dominio/horario';
 import { definirAtivo, lerPrivado, registrar, salvar, type Contexto } from '../../src/dados/repositorio';
 import { schemaFuncionario } from '../../src/schemas/funcionario';
 import { schemaPaciente } from '../../src/schemas/paciente';
+import { criarOrcamento } from '../../src/dados/orcamentos';
+import { schemaFrequencia } from '../../src/schemas/frequencia';
+import { schemaOrcamento } from '../../src/schemas/orcamento';
 import type { Schema } from '../../src/dominio/schema';
 import { schemaUsuario } from '../../src/schemas/usuario';
 import { schemaClinica } from '../../src/schemas/clinica';
@@ -328,5 +331,91 @@ describe('agenda: conflito e concorrência', () => {
     const todos = (await getDocs(collection(fs('u-admin'), 'atendimentos'))).docs.map((d) => d.data() as Atendimento)
       .filter((a) => a.pacienteId === 'p1' && a.ativo !== false).map((a) => new Date(a.inicio).toISOString());
     expect(todos.sort()).toEqual(['2027-03-10T18:00:00.000Z', '2027-03-24T20:00:00.000Z', '2027-03-31T20:00:00.000Z']);
+  });
+
+  it('as rules barram quem burla a lotação: sem vaga do espaço, não grava', async () => {
+    const c = ctx('u-sec');
+    await criar('u-sec', at({ espacoId: 'sala1', espacoNome: 'Sala 1' }));
+    // Outro paciente e terapeuta, na mesma sala lotada, com todas as travas menos a do espaço.
+    const a = at({ id: 'z2', pacienteId: 'p2', terapeutaId: 'f2', espacoId: 'sala1', espacoNome: 'Sala 1' });
+    const tentar = (extra: object, travarVaga = false) => {
+      const lote = writeBatch(c.db);
+      const aud = doc(collection(c.db, 'auditoria'));
+      lote.set(aud, { acao: 'CRIAR', colecao: 'atendimentos', docId: 'z2', resumo: '', mudancas: [],
+        autor: 'u-sec', autorEmail: 'sec@teste.test', em: serverTimestamp() });
+      lote.set(doc(c.db, 'atendimentos/z2'), { ...a, ...extra, ativo: true, criadoPor: 'u-sec', criadoEm: serverTimestamp(),
+        atualizadoPor: 'u-sec', atualizadoEm: serverTimestamp(), ultimaAuditoria: aud.id });
+      for (let casa = a.inicio / 900_000; casa < a.fim / 900_000; casa++) for (const [tipo, recursoId] of [['terapeuta', 'f2'], ['paciente', 'p2']])
+        lote.set(doc(c.db, `travas/${tipo}_${recursoId}_${casa}`), { tipo, recursoId, casa, vaga: 0, atendimentoId: 'z2' });
+      if (travarVaga) for (let casa = a.inicio / 900_000; casa < a.fim / 900_000; casa++)
+        lote.set(doc(c.db, `travas/espaco_patio_${casa}_0`), { tipo: 'espaco', recursoId: 'patio', casa, vaga: 0, atendimentoId: 'z2' });
+      return lote.commit();
+    };
+    await assertFails(tentar({}));
+    await assertFails(tentar({ vagaIni: 0, vagaFim: 0 })); // a vaga é de outro atendimento
+    // Controle: o mesmo lote passa quando a vaga (no pátio) vem travada junto.
+    await assertFails(tentar({ espacoId: 'patio', vagaIni: 0, vagaFim: 0 }));
+    await assertSucceeds(tentar({ espacoId: 'patio', vagaIni: 0, vagaFim: 0 }, true));
+  });
+
+  it('atendimento antigo, sem a vaga gravada, continua podendo ser confirmado', async () => {
+    const a = at();
+    await criar('u-sec', a);
+    await env.withSecurityRulesDisabled(async (x) => {
+      const db = (x.firestore() as unknown as { _delegate: Firestore })._delegate;
+      await updateDoc(doc(db, 'atendimentos', a.id), { vagaIni: deleteField(), vagaFim: deleteField() });
+    });
+    const antes = await ler(a.id);
+    expect(antes.vagaIni).toBeUndefined();
+    await assertSucceeds(aplicar(ctx('u-sec'), [{ antes, depois: { ...antes, status: 'PRESENTE' } }]));
+    expect((await ler(a.id)).vagaIni).toBe(0);
+  });
+});
+
+describe('Fase 4: frequência, orçamentos e lembretes', () => {
+  const arquivo = { fileId: 'x1', nome: 'folha.pdf', mime: 'application/pdf' };
+  const folha = { funcionario: 'f1', funcionarioNome: 'Ana Teste', mes: '2026-11', arquivo };
+  const orc = { interessado: 'Família Fictícia', validade: '2027-01-31', itens: [{ descricao: 'Avaliação', quantidade: 1, valor: 100 }] };
+
+  it('SECRETARIA envia e troca a frequência; id e mês precisam bater', async () => {
+    const c = ctx('u-sec');
+    const id = await salvar(c, schemaFrequencia, null, folha, null);
+    expect(id).toBe('f1_2026-11');
+    await assertSucceeds(salvar(c, schemaFrequencia, id, { ...folha, arquivo: { ...arquivo, fileId: 'x2' } }, folha));
+    await assertFails(salvar(c, { ...schemaFrequencia, idDe: () => 'f2_2026-11' }, null, folha, null));
+    await assertFails(salvar(c, schemaFrequencia, null, { ...folha, mes: '2026-13' }, null));
+    await assertFails(deleteDoc(doc(c.db, 'frequencias', id)));
+  });
+  it('SECRETARIA não lê nem cria orçamento, e não lê lembretes', async () => {
+    const c = ctx('u-sec');
+    await criarOrcamento(ctx('u-admin'), orc, [], '2026');
+    await assertFails(getDoc(doc(c.db, 'orcamentos/ORC-2026-001')));
+    await assertFails(getDocs(collection(c.db, 'orcamentos')));
+    await assertFails(criarOrcamento(c, orc, [], '2026'));
+    await assertFails(getDocs(collection(c.db, 'lembretes')));
+  });
+  it('orçamentos simultâneos recebem números diferentes', async () => {
+    const c = ctx('u-admin');
+    const ids = await Promise.all([criarOrcamento(c, orc, [], '2026'), criarOrcamento(c, orc, [], '2026')]);
+    expect(ids.sort()).toEqual(['ORC-2026-001', 'ORC-2026-002']);
+  });
+  it('ADMIN muda o status; número não muda; não nasce aprovado', async () => {
+    const c = ctx('u-admin');
+    const id = await criarOrcamento(c, orc, [], '2026');
+    const atual = (await getDoc(doc(c.db, 'orcamentos', id))).data()!;
+    await assertSucceeds(salvar(c, schemaOrcamento, id, { ...atual, status: 'ENVIADO' }, atual));
+    await assertFails(updateDoc(doc(c.db, 'orcamentos', id), { numero: 'ORC-2026-009' }));
+    await assertFails(salvar(c, schemaOrcamento, null, { ...orc, numero: 'ORC-2026-050', status: 'APROVADO' }, null));
+  });
+  it('lembretes: só a ponte grava, só o ADMIN lê', async () => {
+    const db = fs('u-admin');
+    await assertSucceeds(getDocs(collection(db, 'lembretes')));
+    await assertFails(setDoc(doc(db, 'lembretes/x'), { status: 'ENVIADO' }));
+  });
+  it('aniversário do funcionário: a equipe vê dia e mês, não o ano', async () => {
+    const id = await salvar(ctx('u-admin'), schemaFuncionario, null, { nome: 'Davi Teste', vinculo: 'FUNCIONARIO', nascimento: '1990-05-07' }, null);
+    const pub = (await getDoc(doc(fs('u-sec'), 'funcionarios', id))).data()!;
+    expect(pub.aniversario).toBe('05-07');
+    expect(pub.nascimento).toBeUndefined();
   });
 });

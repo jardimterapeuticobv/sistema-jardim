@@ -38,6 +38,9 @@ export interface Atendimento extends Intervalo {
   /** ADMIN agendou fora da disponibilidade. */
   forcado?: { justificativa: string } | null;
   remarcadoDe?: string | null;
+  /** Vaga do espaço na primeira e na última casa (as rules conferem as travas destas duas). */
+  vagaIni?: number;
+  vagaFim?: number;
   sincronizacao?: 'PENDENTE' | 'OK' | 'ERRO';
   ativo?: boolean;
 }

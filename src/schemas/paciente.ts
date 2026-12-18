@@ -33,6 +33,7 @@ export const schemaPaciente: Schema = {
       itens: [
         { nome: 'nome', rotulo: 'Nome', tipo: 'texto', obrigatorio: true },
         { nome: 'parentesco', rotulo: 'Parentesco', tipo: 'texto', obrigatorio: true },
+        { nome: 'nascimento', rotulo: 'Nascimento', tipo: 'data' },
         { nome: 'cpf', rotulo: 'CPF', tipo: 'cpf', sensivel: true },
         { nome: 'rg', rotulo: 'RG', tipo: 'texto', sensivel: true },
         { nome: 'telefone', rotulo: 'Telefone', tipo: 'telefone' },

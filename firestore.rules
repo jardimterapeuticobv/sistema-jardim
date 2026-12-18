@@ -117,10 +117,13 @@ service cloud.firestore {
         || (resource != null && resource.data.get('forcado', null) == f)
         || (admin() && f.justificativa is string && f.justificativa.size() >= 5);
     }
-    // Quem ocupa horário precisa estar travado no mesmo lote: terapeuta e paciente,
+    // Quem ocupa horário precisa estar travado no mesmo lote: terapeuta, paciente e vaga do espaço,
     // na primeira e na última casa (as rules não fazem laço; a tela trava todas).
     function travaDe(tipo, recursoId, casa, id) {
       return getAfter(caminho('travas', tipo + '_' + recursoId + '_' + string(casa))).data.atendimentoId == id;
+    }
+    function vagaDe(espacoId, casa, vaga, id) {
+      return getAfter(caminho('travas', 'espaco_' + espacoId + '_' + string(casa) + '_' + string(vaga))).data.atendimentoId == id;
     }
     function travado(id) {
       let d = request.resource.data;
@@ -128,7 +131,8 @@ service cloud.firestore {
       let c1 = int(d.fim / 900000) - 1;
       return !ocupa(d.status) || d.get('ativo', true) == false
         || (travaDe('terapeuta', d.terapeutaId, c0, id) && travaDe('terapeuta', d.terapeutaId, c1, id)
-            && travaDe('paciente', d.pacienteId, c0, id) && travaDe('paciente', d.pacienteId, c1, id));
+            && travaDe('paciente', d.pacienteId, c0, id) && travaDe('paciente', d.pacienteId, c1, id)
+            && vagaDe(d.espacoId, c0, d.vagaIni, id) && vagaDe(d.espacoId, c1, d.vagaFim, id));
     }
     match /atendimentos/{id} {
       allow read: if equipe();
@@ -188,6 +192,37 @@ service cloud.firestore {
         && cobre(atendimentoDepois(request.resource.data), request.resource.data);
       allow delete: if equipe()
         && !cobre(atendimentoDepois(resource.data), resource.data);
+    }
+
+    // ---------- Frequência escaneada: um documento por funcionário e mês ----------
+    match /frequencias/{id} {
+      allow read: if equipe();
+      allow create, update: if equipe()
+        && gravar('frequencias', id)
+        && request.resource.data.mes.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+        && id == request.resource.data.funcionario + '_' + request.resource.data.mes
+        && request.resource.data.arquivo.fileId is string;
+      allow delete: if false;
+    }
+
+    // ---------- Orçamentos (só ADMIN) ----------
+    // O id é o número: dois orçamentos criados ao mesmo tempo disputam o mesmo documento
+    // e o segundo é recusado (a criação vira edição e o carimbo criadoEm não confere).
+    match /orcamentos/{id} {
+      allow read: if admin();
+      allow create, update: if admin()
+        && gravar('orcamentos', id)
+        && id.matches('ORC-[0-9]{4}-[0-9]{3,}')
+        && request.resource.data.numero == id
+        && request.resource.data.status in ['RASCUNHO', 'ENVIADO', 'APROVADO', 'RECUSADO', 'EXPIRADO']
+        && (resource != null || request.resource.data.status == 'RASCUNHO');
+      allow delete: if false;
+    }
+
+    // ---------- Registro dos lembretes: só a ponte grava, só ADMIN lê ----------
+    match /lembretes/{id} {
+      allow read: if admin();
+      allow write: if false;
     }
 
     // ---------- Auditoria: só cresce, só ADMIN lê ----------

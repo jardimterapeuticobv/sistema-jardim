@@ -13,6 +13,6 @@ export interface Usuario { uid: string; email: string; nome: string; perfil: Per
 
 /** O que cada perfil vê no menu. */
 export function podeVer(perfil: Perfil, tela: string): boolean {
-  const soAdmin = ['usuarios', 'config', 'auditoria'];
+  const soAdmin = ['usuarios', 'config', 'auditoria', 'orcamentos', 'lembretes'];
   return perfil === 'ADMIN' || !soAdmin.includes(tela);
 }

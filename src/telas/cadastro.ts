@@ -1,15 +1,14 @@
 // Telas genéricas de cadastro (lista + formulário), dirigidas pelo schema.
-import { definirAtivo, lerPrivado, novoId, registrar, salvar } from '../dados/repositorio';
-import { enviarArquivo, lerArquivo } from '../dados/ponte';
+import { definirAtivo, lerPrivado, novoId, salvar } from '../dados/repositorio';
 import * as store from '../dados/store';
-import { exibir, temPrivados, type Arquivo, type Campo, type Dados, type Schema } from '../dominio/schema';
+import { exibir, temPrivados, type Campo, type Dados, type Schema } from '../dominio/schema';
 import { SCHEMAS } from '../schemas';
 import { h } from '../ui/dom';
 import { aviso, caixaErro, mensagemDeErro } from '../ui/erros';
 import { formulario } from '../ui/formulario';
-import { prepararArquivo, reduzirFoto, urlDeBase64 } from '../ui/imagem';
 import type { App, Tela } from '../ui/shell';
 import { definirRascunho } from './agendamento';
+import { abrirArquivo, enviarCampo } from './arquivo';
 
 /** Quem pode gravar neste cadastro. */
 export const podeEscrever = (s: Schema, app: App) => app.usuario.perfil === 'ADMIN' || s.escrita === 'EQUIPE';
@@ -124,27 +123,9 @@ export function telaEdicao(s: Schema, rota: string): Tela {
         aoCancelar: () => app.ir(rota),
         enviar: s.pastaDrive && id ? async (c, arquivo, registro) => {
           if (!String(registro.nome ?? '').trim()) throw new Error('Preencha o nome antes de enviar arquivos.');
-          const pronto = c.tipo === 'foto' ? await reduzirFoto(arquivo) : await prepararArquivo(arquivo);
-          const pasta = s.pastaDrive!(registro, id) + (c.subpasta ? `/${c.subpasta}` : '');
-          const r = await enviarArquivo(pasta, pronto.nome, pronto.mime, pronto.base64);
-          await registrar(app.ctx, 'UPLOAD', s.colecao, id, `${c.rotulo}: ${r.nome}`).catch(() => undefined);
-          aviso('Arquivo enviado. Lembre de salvar.');
-          return { fileId: r.fileId, nome: r.nome, mime: r.mime };
+          return enviarCampo(app, s, id, c, arquivo, registro);
         } : undefined,
-        abrir: async (a: Arquivo) => {
-          // A janela abre já no clique (senão o navegador bloqueia) e recebe o arquivo depois.
-          const janela = window.open('', '_blank');
-          aviso('Abrindo…');
-          try {
-            const r = await lerArquivo(a.fileId);
-            if (id) registrar(app.ctx, 'VER', s.colecao, id, r.nome).catch(() => undefined);
-            const url = urlDeBase64(r.base64, r.mime);
-            if (janela) janela.location.href = url; else window.location.href = url;
-          } catch (e) {
-            janela?.close();
-            throw e;
-          }
-        },
+        abrir: (a) => abrirArquivo(app, s.colecao, id, a),
         aoSalvar: async (dados) => {
           if (criando && s.idDe && store.obter(s.colecao, s.idDe(dados).toLowerCase()))
             throw new Error(`Já existe um cadastro com este ${s.campos.find((c) => c.fixoAposCriar)?.rotulo ?? 'identificador'}.`);

@@ -132,6 +132,8 @@ export async function aplicar(ctx: Contexto, ops: Operacao[]): Promise<void> {
     const vagasOcupar: { chave: string; t: Trava; vaga: number; atendimentoId: string }[] = [];
     const vagasLiberar = new Set<string>();
     const manterPor = new Map<string, Set<number>>();
+    // Vaga na primeira e na última casa: as rules conferem estas duas.
+    const vagaEm = new Map<string, number>();
     for (const o of ops) {
       const casasAntes = o.antes ? casasDoEspaco(o.antes) : [];
       const casasDepois = casasDoEspaco(o.depois);
@@ -139,6 +141,17 @@ export async function aplicar(ctx: Contexto, ops: Operacao[]): Promise<void> {
       manterPor.set(o.depois.id, manter);
       if (!o.antes) continue;
       const cap = Number((await ler(doc(db, 'espacos', o.antes.espacoId)))?.capacidade ?? 1);
+      // Casas mantidas: descobre a vaga. Sem vaga encontrada, a casa volta a disputar uma livre.
+      for (const casa of new Set([casasDepois[0], casasDepois[casasDepois.length - 1]])) {
+        if (casa === undefined || !manter.has(casa)) continue;
+        const possiveis = new Set([o.antes.vagaIni, o.antes.vagaFim, ...Array.from({ length: Math.max(cap, 1) }, (_, v) => v)]);
+        for (const v of possiveis) {
+          if (v == null || (await ler(travaRef(`espaco_${o.antes.espacoId}_${casa}_${v}`)))?.atendimentoId !== o.antes.id) continue;
+          vagaEm.set(`${o.depois.id}_${casa}`, v);
+          break;
+        }
+        if (!vagaEm.has(`${o.depois.id}_${casa}`)) manter.delete(casa);
+      }
       for (const casa of casasAntes.filter((c) => !manter.has(c))) {
         for (let v = 0; v < Math.max(cap, 1); v++) {
           const chave = `espaco_${o.antes.espacoId}_${casa}_${v}`;
@@ -158,6 +171,7 @@ export async function aplicar(ctx: Contexto, ops: Operacao[]): Promise<void> {
           if (!atual || vagasLiberar.has(chave) || !(await donoCobre(atual))) {
             vagasOcupar.push({ chave, vaga: v, atendimentoId: o.depois.id, t: { chave, tipo: 'espaco', recursoId: o.depois.espacoId, casa } });
             vagasLiberar.delete(chave);
+            vagaEm.set(`${o.depois.id}_${casa}`, v);
             achou = true;
           }
         }
@@ -179,7 +193,11 @@ export async function aplicar(ctx: Contexto, ops: Operacao[]): Promise<void> {
     if (problemas.length) throw new ConflitoAgenda([...new Set(problemas)]);
 
     // ---------- 2. Escritas ----------
-    for (const o of ops) escreverAtendimento(tx, ctx, o);
+    for (const o of ops) {
+      const c = casasDoEspaco(o.depois);
+      const vagas = c.length ? { vagaIni: vagaEm.get(`${o.depois.id}_${c[0]}`), vagaFim: vagaEm.get(`${o.depois.id}_${c[c.length - 1]}`) } : {};
+      escreverAtendimento(tx, ctx, { antes: o.antes, depois: { ...o.depois, ...vagas } });
+    }
     for (const chave of liberar) tx.delete(travaRef(chave));
     for (const chave of vagasLiberar) tx.delete(travaRef(chave));
     for (const [chave, { t, atendimentoId }] of ocupar) {

@@ -20,6 +20,10 @@ export interface OpcoesFormulario {
   opcoesDe?: (colecao: string) => Opcao[];
   /** Envia o arquivo escolhido e devolve o que gravar no campo. "registro" = dados do formulário todo. */
   enviar?: (campo: Campo, arquivo: File, registro: Dados) => Promise<Arquivo>;
+  /** Chamado a cada mudança (dados = item da lista ou o formulário). Devolva true para redesenhar. */
+  aoMudar?: (campo: Campo, dados: Dados) => boolean | void;
+  /** Conteúdo calculado abaixo dos campos (ex.: total do orçamento). */
+  rodape?: (valores: Dados) => HTMLElement;
   /** Abre um arquivo já enviado. */
   abrir?: (a: Arquivo) => Promise<void>;
 }
@@ -33,6 +37,8 @@ export function formulario(s: Schema, inicial: Dados, op: OpcoesFormulario): HTM
   const corpo = h('div', { class: 'campos' });
   const erroGeral = h('p', { class: 'erro', attrs: { role: 'alert' } });
   const ro = !!op.somenteLeitura;
+  const rodape = h('div', {});
+  const atualizarRodape = () => { if (op.rodape) rodape.replaceChildren(op.rodape(valores)); };
 
   const atualizarVisiveis = () => { for (const l of linhas.values()) l.caixa.hidden = !visivel(l.campo, l.dados); };
 
@@ -41,6 +47,7 @@ export function formulario(s: Schema, inicial: Dados, op: OpcoesFormulario): HTM
     corpo.replaceChildren(...blocos(s.campos.filter((c) => op.mostrarPrivados || !c.privado), valores, ''));
     for (const [k, l] of linhas) l.erro.textContent = erros[k] ?? '';
     atualizarVisiveis();
+    atualizarRodape();
   };
 
   /** Monta os campos; agrupa em fieldsets quando há "grupo". */
@@ -62,7 +69,8 @@ export function formulario(s: Schema, inicial: Dados, op: OpcoesFormulario): HTM
   function linha(c: Campo, dados: Dados, chave: string): HTMLElement {
     const erro = h('span', { class: 'erro-campo', attrs: { 'aria-live': 'polite' } });
     const rotulo = c.rotulo + (c.obrigatorio && !ro ? ' *' : '');
-    const mudou = (v: unknown) => { dados[c.nome] = v; delete erros[chave]; erro.textContent = ''; atualizarVisiveis(); };
+    const mudou = (v: unknown) => { dados[c.nome] = v; delete erros[chave]; erro.textContent = ''; atualizarVisiveis();
+      if (op.aoMudar?.(c, dados)) desenhar(); else atualizarRodape(); };
     const bloqueado = ro || (!op.criando && !!c.fixoAposCriar);
     const ajuda = c.ajuda && !ro ? h('small', { class: 'discreto', text: c.ajuda }) : null;
 
@@ -223,6 +231,7 @@ export function formulario(s: Schema, inicial: Dados, op: OpcoesFormulario): HTM
       },
     } },
     corpo,
+    rodape,
     erroGeral,
     h('div', { class: 'acoes' },
       ro ? null : salvar,

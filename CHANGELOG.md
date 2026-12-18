@@ -1,6 +1,23 @@
 # Changelog
 
-## [Não publicado] — Fase 3 (agenda)
+## [Não publicado] — Fase 4 (frequência, orçamentos e lembretes)
+
+### Adicionado
+- Frequência: grade funcionário × mês (enviada, pendente), envio de PDF/JPG/PNG até 10 MB para `Funcionarios/{Nome} - {id curto}/Frequencia/AAAA/`, abrir e trocar. Mês encerrado sem folha conta como pendente, a partir do mês em que a pessoa foi cadastrada.
+- Orçamentos (só ADMIN): paciente ou interessado, itens a partir dos serviços com valor editável, desconto, validade e observações; número `ORC-AAAA-NNN` que nunca se repete; PDF com o cabeçalho da clínica em `Orcamentos/`. Só o rascunho é editável; enviado e fora da validade aparece como expirado.
+- Lembretes por e-mail sobre as sessões do dia seguinte: um por responsável, juntando irmãos; horário e texto em Configurações; registro de cada envio, que também impede duplicar; aviso ao ADMIN se a cota acabar ou se algum falhar. Tela Lembretes mostra o que sairia amanhã, sem enviar.
+- Aniversários na Início (hoje e amanhã): pacientes, responsáveis e equipe. Contato do paciente ganhou nascimento. Do funcionário, a equipe vê só dia e mês.
+- Logo da clínica em Configurações. Atalho "Bloquear espaço" na agenda por espaço (ADMIN).
+- Backup inclui frequência, orçamentos e registro de lembretes.
+
+### Segurança
+- As Rules agora exigem também a vaga do espaço (antes conferiam só terapeuta e paciente; a lotação dependia do app).
+- No Drive, a SECRETARIA só usa, dentro de Funcionarios, a pasta Frequencia.
+
+### Falta
+- Calculadora ABA e custo da hora da clínica: aguardando as fórmulas.
+
+## Fase 3 (agenda) — aprovada em 18/12/2026
 
 ### Adicionado
 - Agenda do dia e da semana, de todos, por terapeuta ou por espaço; cores do serviço; cancelados e remarcados esmaecidos; bloqueios aparecem no dia.

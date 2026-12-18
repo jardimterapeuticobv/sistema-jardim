@@ -50,7 +50,8 @@ export async function salvar(
     : s.idDe ? doc(ctx.db, s.colecao, s.idDe(dados))
     : doc(collection(ctx.db, s.colecao));
   const mudancas = diferencas(s, atual, dados);
-  if (atual && mudancas.length === 0) return ref.id;
+  const derivados = s.derivados?.(dados) ?? {};
+  if (atual && mudancas.length === 0 && Object.entries(derivados).every(([k, v]) => atual[k] === v)) return ref.id;
 
   const lote = writeBatch(ctx.db);
   const aud = doc(collection(ctx.db, 'auditoria'));
@@ -59,8 +60,8 @@ export async function salvar(
   const criacao = { ativo: true, criadoEm: serverTimestamp(), criadoPor: ctx.uid };
 
   const { publico, privado } = temPrivados(s) ? separarPrivados(s, dados) : { publico: dados, privado: null };
-  if (atual) lote.update(ref, { ...publico, ...carimbo });
-  else lote.set(ref, { ...publico, ...carimbo, ...criacao });
+  if (atual) lote.update(ref, { ...publico, ...derivados, ...carimbo });
+  else lote.set(ref, { ...publico, ...derivados, ...carimbo, ...criacao });
 
   if (privado) {
     const refPriv = doc(ctx.db, caminhoPrivado(s.colecao, ref.id));

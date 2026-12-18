@@ -49,6 +49,15 @@ const telaVisao: Tela = (area, app) => {
   modo.value = estado.modo;
   modo.addEventListener('change', () => { estado.modo = modo.value as 'dia' | 'semana'; ouvir(); });
 
+  // Com um espaço no filtro, o ADMIN vai direto ao cadastro dele para bloquear um período.
+  const bloquear = h('a', { class: 'botao secundario', text: 'Bloquear espaço' });
+  const mostrarBloquear = () => {
+    bloquear.hidden = app.usuario.perfil !== 'ADMIN' || !estado.filtro.startsWith('e:');
+    bloquear.href = `#/espacos/${estado.filtro.slice(2)}`;
+  };
+  mostrarBloquear();
+  filtro.addEventListener('change', mostrarBloquear);
+
   const corpo = h('div', {}, h('p', { class: 'discreto', text: 'Carregando…' }));
   area.append(
     h('div', { class: 'barra nao-imprimir' },
@@ -56,7 +65,7 @@ const telaVisao: Tela = (area, app) => {
       data,
       h('button', { class: 'botao secundario', type: 'button', text: '›', title: 'Próximo', on: { click: () => mover(1) } }),
       h('button', { class: 'botao-link', type: 'button', text: 'Hoje', on: { click: () => { estado.data = isoManaus(Date.now()); data.value = estado.data; ouvir(); } } }),
-      modo, filtro,
+      modo, filtro, bloquear,
       h('button', { class: 'botao', type: 'button', text: '+ Agendar', on: { click: () => {
         definirRascunho({ data: estado.data, terapeutaId: estado.filtro.startsWith('t:') ? estado.filtro.slice(2) : undefined,
           espacoId: estado.filtro.startsWith('e:') ? estado.filtro.slice(2) : undefined });
