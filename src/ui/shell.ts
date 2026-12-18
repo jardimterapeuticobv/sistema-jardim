@@ -70,7 +70,8 @@ export function iniciarShell(raiz: HTMLElement, usuario: Usuario, ctx: Contexto,
     area.replaceChildren();
     const app: App = {
       usuario, ctx,
-      ir: (r) => { location.hash = `#/${r}`; },
+      // Mesma rota (ex.: salvar e voltar ao detalhe): redesenha, pois o hash não muda.
+      ir: (r) => { if (location.hash === `#/${r}`) abrir(); else location.hash = `#/${r}`; },
       titulo: (t) => { titulo.textContent = t; },
       aoMudar: (fn) => { ouvintes.push(store.ouvir(fn)); },
     };

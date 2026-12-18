@@ -83,7 +83,7 @@ a { color: var(--salvia-700); }
 a.cartao:hover { outline: 2px solid var(--salvia-300); }
 .cartao.inativo { opacity: 0.6; }
 .barra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.barra input[type='search'] { flex: 1; min-width: 160px; }
+.barra input[type='search'] { flex: 1; min-width: 160px; width: auto; }
 .mudancas { margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; color: var(--discreto); }
 
 /* Formulários */
@@ -117,8 +117,11 @@ legend { color: var(--salvia-700); font-weight: 700; padding: 0 6px; }
 .atendimento .acoes { margin-top: 8px; }
 .dia h2 { margin-bottom: 4px; }
 .bloqueio { background: #fff6dd; color: #6b5413; border-radius: var(--raio-p); padding: 6px 12px; margin: 4px 0; }
+.barra input, .barra select { width: auto; }
+.barra .campo { flex: 1; min-width: 120px; }
+.barra .campo input { width: 100%; }
 .semana { display: grid; gap: 12px; }
-@media (min-width: 1100px) { .semana { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } .semana .cartao { font-size: 0.9rem; } }
+@media (min-width: 1000px) { .semana { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); } .semana .cartao { font-size: 0.85rem; padding: 8px 10px; } }
 .indicador .livre { color: var(--salvia-700); font-weight: 700; }
 .indicador .problemas { color: var(--erro); padding-left: 18px; margin: 0 0 8px; }
 .caixa-conflitos { background: #fff6dd; border-radius: var(--raio); padding: 12px 16px; display: grid; gap: 8px; }

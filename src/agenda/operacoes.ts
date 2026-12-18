@@ -75,16 +75,33 @@ export async function agendar(
   }
 
   const r: Resultado = { criados: 0, falhas: [], serieId, ids: [] };
-  for (const [i, o] of lista.entries()) {
+  const ids: (string | null)[] = [];
+  await emParalelo(lista, async (o, i) => {
     const a: Atendimento = { ...base, id: novoAtendimentoId(ctx.db), inicio: o.inicio, fim: o.fim, status: 'AGENDADO',
       serieId, inicioSerie: serieId ? o.inicio : null };
-    try { await aplicar(ctx, [{ antes: null, depois: a }]); r.criados++; r.ids.push(a.id); }
+    try { await aplicar(ctx, [{ antes: null, depois: a }]); r.criados++; ids[i] = a.id; }
     catch (e) { r.falhas.push({ data: o.data, motivo: e instanceof ConflitoAgenda ? e.message : mensagemCurta(e) }); }
-    progresso?.(i + 1, lista.length);
-  }
+  }, progresso);
+  r.ids = ids.filter((x): x is string => !!x);
+  r.falhas.sort((a, b) => a.data.localeCompare(b.data));
   if (serieId) sincronizar({ serieId });
   else if (r.ids[0]) sincronizar({ atendimentoId: r.ids[0] });
   return r;
+}
+
+/** Datas diferentes não disputam as mesmas travas: grava algumas ao mesmo tempo (cada uma na sua transação). */
+async function emParalelo<T>(itens: T[], fn: (item: T, i: number) => Promise<void>,
+  progresso?: (feitos: number, total: number) => void, simultaneos = 4): Promise<void> {
+  let proximo = 0;
+  let feitos = 0;
+  const trabalhador = async () => {
+    while (proximo < itens.length) {
+      const i = proximo++;
+      await fn(itens[i], i);
+      progresso?.(++feitos, itens.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(simultaneos, itens.length) }, trabalhador));
 }
 
 const mensagemCurta = (e: unknown) => ((e as { code?: string })?.code?.includes('permission') ? 'Sem permissão.' : 'Falha ao gravar.');
@@ -191,17 +208,20 @@ export async function editarSerie(
   const porData = new Map(velhos.map((a) => [isoManaus(a.inicio), a]));
   const datas = [...new Set([...porData.keys(), ...novas.map((o) => o.data)])].sort();
   const r: Resultado = { criados: 0, falhas: [], serieId: novaId, ids: [] };
-  for (const [i, data] of datas.entries()) {
+  const ids: (string | null)[] = [];
+  await emParalelo(datas, async (data, i) => {
     const velho = porData.get(data);
     const nova = novas.find((o) => o.data === data);
+    const novoId = novoAtendimentoId(ctx.db);
     const ops = [];
     if (velho) ops.push({ antes: velho, depois: { ...velho, status: 'CANCELADO' as Status, ativo: false } });
-    if (nova && alt) ops.push({ antes: null, depois: { ...alt.base, id: novoAtendimentoId(ctx.db), inicio: nova.inicio, fim: nova.fim,
+    if (nova && alt) ops.push({ antes: null, depois: { ...alt.base, id: novoId, inicio: nova.inicio, fim: nova.fim,
       status: 'AGENDADO' as Status, serieId: novaId, inicioSerie: nova.inicio } });
-    try { await aplicar(ctx, ops); if (nova) r.criados++; }
+    try { await aplicar(ctx, ops); if (nova) { r.criados++; ids[i] = novoId; } }
     catch (e) { r.falhas.push({ data, motivo: e instanceof ConflitoAgenda ? e.message : mensagemCurta(e) }); }
-    progresso?.(i + 1, datas.length);
-  }
+  }, progresso);
+  r.ids = ids.filter((x): x is string => !!x);
+  r.falhas.sort((a, b) => a.data.localeCompare(b.data));
   sincronizar({ serieId });
   if (novaId) sincronizar({ serieId: novaId });
   return r;
