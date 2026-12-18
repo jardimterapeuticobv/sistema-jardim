@@ -14,6 +14,7 @@
 - Perfil passa a ser `usuarios/{e-mail Google}`: o ADMIN cadastra a pessoa antes do primeiro acesso. Exige e-mail verificado.
 - ADMIN não consegue tirar o próprio acesso de administrador.
 - Ponte Apps Script lê o perfil pelo e-mail.
+- Service worker confere arquivos com o servidor (evita app antigo após publicar).
 
 ## Fase 0 (spike) — aprovada em 17/12/2026
 

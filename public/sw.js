@@ -16,11 +16,13 @@ self.addEventListener('activate', (e) => {
 });
 
 // Arquivos do próprio app: rede primeiro, cache se estiver offline.
+// 'no-cache' faz o navegador conferir com o servidor; sem isso, após publicar,
+// o cache HTTP do Pages (10 min) podia entregar um app.js antigo.
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((r) => {
         const copia = r.clone();
         caches.open(VERSAO).then((c) => c.put(e.request, copia));

@@ -2,6 +2,8 @@
 import { collection, getDocs, limit, orderBy, query, type Timestamp } from 'firebase/firestore';
 import { db } from '../dados/firebase';
 import { dataManaus, horaManaus } from '../dominio/horario';
+import { exibir } from '../dominio/schema';
+import { SCHEMAS } from '../schemas';
 import { h } from '../ui/dom';
 import { caixaErro } from '../ui/erros';
 import type { Tela } from '../ui/shell';
@@ -14,7 +16,12 @@ const COLECOES: Record<string, string> = {
   espacos: 'Espaços', funcionarios: 'Funcionários', pacientes: 'Pacientes', atendimentos: 'Atendimentos',
 };
 
-const valor = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : String(v));
+/** Valor legível: usa o schema da coleção quando existe (Sim/Não, rótulo da opção, data…). */
+function valor(colecao: string, campo: string, v: unknown): string {
+  const c = SCHEMAS[colecao]?.campos.find((x) => x.nome === campo);
+  if (c) return exibir(c, v);
+  return v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : String(v);
+}
 
 export const telaAuditoria: Tela = (area, app) => {
   app.titulo('Auditoria');
@@ -25,7 +32,7 @@ export const telaAuditoria: Tela = (area, app) => {
   area.append(h('div', { class: 'barra' }, filtro), lista);
 
   type Linha = { acao: string; colecao: string; resumo: string; autorEmail: string; em?: Timestamp;
-    mudancas?: { rotulo: string; de: unknown; para: unknown }[] };
+    mudancas?: { campo: string; rotulo: string; de: unknown; para: unknown }[] };
   let linhas: Linha[] = [];
 
   const desenhar = () => {
@@ -36,7 +43,7 @@ export const telaAuditoria: Tela = (area, app) => {
         h('span', { class: 'discreto pequeno', text: `${dataManaus(ms)} ${horaManaus(ms)} · ${l.autorEmail}` }),
         h('strong', { text: `${ACOES[l.acao] ?? l.acao} ${COLECOES[l.colecao] ?? l.colecao}: ${l.resumo}` }),
         l.mudancas?.length
-          ? h('ul', { class: 'mudancas' }, ...l.mudancas.map((m) => h('li', { text: `${m.rotulo}: ${valor(m.de)} → ${valor(m.para)}` })))
+          ? h('ul', { class: 'mudancas' }, ...l.mudancas.map((m) => h('li', { text: `${m.rotulo}: ${valor(l.colecao, m.campo, m.de)} → ${valor(l.colecao, m.campo, m.para)}` })))
           : null);
     }));
     if (!vis.length) lista.replaceChildren(h('p', { class: 'discreto', text: 'Nenhum registro.' }));
