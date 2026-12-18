@@ -28,6 +28,7 @@ self.addEventListener('fetch', (e) => {
         caches.open(VERSAO).then((c) => c.put(e.request, copia));
         return r;
       })
-      .catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
+      // ignoreSearch: o index.html pede "app.js?v=…"; offline vale a cópia guardada sem o "?v".
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))),
   );
 });

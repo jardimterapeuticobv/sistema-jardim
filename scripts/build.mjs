@@ -10,6 +10,10 @@ const versao = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
 rmSync('dist', { recursive: true, force: true });
 cpSync('public', 'dist', { recursive: true });
 writeFileSync('dist/sw.js', readFileSync('dist/sw.js', 'utf8').replace('__VERSAO__', versao));
+// "?v=" muda a cada publicação: o navegador não reaproveita app.js/estilo.css antigos do cache HTTP.
+writeFileSync('dist/index.html', readFileSync('dist/index.html', 'utf8')
+  .replace('href="estilo.css"', `href="estilo.css?v=${versao}"`)
+  .replace('src="app.js"', `src="app.js?v=${versao}"`));
 
 const opcoes = {
   entryPoints: ['src/main.ts'],
